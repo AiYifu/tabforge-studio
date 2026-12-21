@@ -174,6 +174,8 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const browserFileInputRef = useRef<HTMLInputElement>(null);
+  const sessionRestoredRef = useRef<boolean>(false);
+  const externalFileOpenedRef = useRef<boolean>(false);
 
   // Practice mode state
   const [practice, setPractice] = useState<PracticeConfig>({
@@ -207,6 +209,105 @@ export const App: React.FC = () => {
       // ignore
     }
   }, [fontScale]);
+
+  const persistSessionNow = useCallback(
+    (
+      targetScore: alphaTab.model.Score,
+      meta: {
+        filePath: string | null;
+        fileName: string;
+        trackIndex: number;
+        barIndex: number;
+        isDirty: boolean;
+      }
+    ) => {
+      if (!window.tabforge?.saveLastSession) return;
+      try {
+        const gpBytes = exportScoreToGp(targetScore);
+        void window.tabforge.saveLastSession({
+          filePath: meta.filePath,
+          fileName: meta.fileName,
+          gpBytes,
+          trackIndex: meta.trackIndex,
+          barIndex: meta.barIndex,
+          isDirty: meta.isDirty,
+        });
+      } catch {
+        // ignore serialization error
+      }
+    },
+    []
+  );
+
+  // Auto-restore last opened/edited score on app startup
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!window.tabforge?.loadLastSession) {
+          sessionRestoredRef.current = true;
+          return;
+        }
+        const last = await window.tabforge.loadLastSession();
+        if (cancelled || externalFileOpenedRef.current) {
+          sessionRestoredRef.current = true;
+          return;
+        }
+        if (last && last.data && last.data.length > 0) {
+          const loadName = last.sourceExt === '.gp' ? 'session.gp' : last.fileName;
+          const restored = loadScoreFromBytes(last.data, loadName);
+          const analysis = loadNewScoreInstance(restored, last.fileName, last.filePath, true);
+          setIsDirty(last.isDirty);
+          const safeTrack = Math.max(0, Math.min(restored.tracks.length - 1, last.trackIndex || 0));
+          const safeBar = Math.max(0, Math.min(restored.masterBars.length - 1, last.barIndex || 0));
+          setVisibleTrackIndexes([safeTrack]);
+          setCursor((c) => clampCursor(restored, { ...c, trackIndex: safeTrack, barIndex: safeBar, beatIndex: 0 }));
+          showToast(
+            `已恢复上次曲谱「${restored.title || last.fileName}」(${analysis.key.labelZh})`
+          );
+        }
+      } catch {
+        // Fallback silently to demo score
+      } finally {
+        sessionRestoredRef.current = true;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced auto-save of current score session so reopening always resumes where you left off
+  useEffect(() => {
+    if (!sessionRestoredRef.current || !window.tabforge?.saveLastSession) return;
+    const timer = window.setTimeout(() => {
+      persistSessionNow(score, {
+        filePath,
+        fileName,
+        trackIndex: cursor.trackIndex,
+        barIndex: cursor.barIndex,
+        isDirty,
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [score, scoreVersion, filePath, fileName, isDirty, cursor.trackIndex, cursor.barIndex, persistSessionNow]);
+
+  // Also flush session right before window closes
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (!sessionRestoredRef.current) return;
+      persistSessionNow(score, {
+        filePath,
+        fileName,
+        trackIndex: cursor.trackIndex,
+        barIndex: cursor.barIndex,
+        isDirty,
+      });
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [score, filePath, fileName, isDirty, cursor.trackIndex, cursor.barIndex, persistSessionNow]);
 
   // Automatic Harmony & Melody Scale Analysis whenever score changes or melody track selector changes
   const harmonyAnalysis = useMemo(() => {
@@ -328,7 +429,12 @@ export const App: React.FC = () => {
   );
 
   const loadNewScoreInstance = useCallback(
-    (newScore: alphaTab.model.Score, name: string, path: string | null) => {
+    (
+      newScore: alphaTab.model.Score,
+      name: string,
+      path: string | null,
+      skipPersist = false
+    ) => {
       viewportRef.current?.stop();
       undoStackRef.current = [];
       redoStackRef.current = [];
@@ -369,9 +475,18 @@ export const App: React.FC = () => {
       } else {
         setScaleOverlay(null);
       }
+      if (!skipPersist) {
+        persistSessionNow(newScore, {
+          filePath: path,
+          fileName: name,
+          trackIndex: 0,
+          barIndex: 0,
+          isDirty: false,
+        });
+      }
       return autoAnalysis;
     },
-    []
+    [persistSessionNow]
   );
 
   // Undo / Redo handlers
@@ -1095,6 +1210,7 @@ export const App: React.FC = () => {
 
     const unsubExt = window.tabforge.onExternalOpen(async (extPath) => {
       try {
+        externalFileOpenedRef.current = true;
         const res = await window.tabforge!.readPath(extPath);
         openFromBytes(res.data, res.fileName, res.filePath);
       } catch {

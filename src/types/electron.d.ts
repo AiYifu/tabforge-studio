@@ -18,6 +18,16 @@ export interface SaveFileResult {
   fileName?: string;
 }
 
+export interface LastSessionData {
+  filePath: string | null;
+  fileName: string;
+  data: Uint8Array;
+  trackIndex: number;
+  barIndex: number;
+  isDirty: boolean;
+  sourceExt: string;
+}
+
 export interface TabForgeDesktopAPI {
   openScore: () => Promise<OpenedFileResult | null>;
   openAudio: () => Promise<OpenedFileResult | null>;
@@ -26,6 +36,15 @@ export interface TabForgeDesktopAPI {
   saveBytes: (payload: SaveBytesRequest) => Promise<SaveFileResult>;
   exportPdf: (defaultName: string) => Promise<SaveFileResult>;
   setTitle: (title: string) => Promise<void>;
+  saveLastSession?: (payload: {
+    filePath: string | null;
+    fileName: string;
+    gpBytes: Uint8Array;
+    trackIndex: number;
+    barIndex: number;
+    isDirty: boolean;
+  }) => Promise<{ ok: boolean }>;
+  loadLastSession?: () => Promise<LastSessionData | null>;
   getVersion: () => Promise<string>;
   getPathForFile?: (file: File) => string;
   onMenuAction: (cb: (action: string) => void) => () => void;

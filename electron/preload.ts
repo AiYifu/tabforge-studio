@@ -31,6 +31,23 @@ const electronApi = {
   exportPdf: (defaultName: string): Promise<SaveFileResult> =>
     ipcRenderer.invoke('file:exportPdf', defaultName),
   setTitle: (title: string): Promise<void> => ipcRenderer.invoke('window:setTitle', title),
+  saveLastSession: (payload: {
+    filePath: string | null;
+    fileName: string;
+    gpBytes: Uint8Array;
+    trackIndex: number;
+    barIndex: number;
+    isDirty: boolean;
+  }): Promise<{ ok: boolean }> => ipcRenderer.invoke('session:saveLastScore', payload),
+  loadLastSession: (): Promise<{
+    filePath: string | null;
+    fileName: string;
+    data: Uint8Array;
+    trackIndex: number;
+    barIndex: number;
+    isDirty: boolean;
+    sourceExt: string;
+  } | null> => ipcRenderer.invoke('session:loadLastScore'),
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
   getPathForFile: (file: File): string => {
     try {

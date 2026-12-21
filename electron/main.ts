@@ -362,6 +362,91 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    'session:saveLastScore',
+    async (
+      _event,
+      payload: {
+        filePath: string | null;
+        fileName: string;
+        gpBytes: Uint8Array;
+        trackIndex: number;
+        barIndex: number;
+        isDirty: boolean;
+      }
+    ) => {
+      try {
+        const sessionDir = path.join(app.getPath('userData'), 'session');
+        await fs.mkdir(sessionDir, { recursive: true });
+        await fs.writeFile(path.join(sessionDir, 'last-score.gp'), Buffer.from(payload.gpBytes));
+        await fs.writeFile(
+          path.join(sessionDir, 'last-session.json'),
+          JSON.stringify(
+            {
+              filePath: payload.filePath,
+              fileName: payload.fileName,
+              trackIndex: payload.trackIndex,
+              barIndex: payload.barIndex,
+              isDirty: payload.isDirty,
+              savedAt: Date.now(),
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    }
+  );
+
+  ipcMain.handle('session:loadLastScore', async () => {
+    try {
+      const sessionDir = path.join(app.getPath('userData'), 'session');
+      const metaRaw = await fs.readFile(path.join(sessionDir, 'last-session.json'), 'utf-8');
+      const meta = JSON.parse(metaRaw) as {
+        filePath?: string | null;
+        fileName?: string;
+        trackIndex?: number;
+        barIndex?: number;
+        isDirty?: boolean;
+      };
+
+      // If clean and original file still exists on disk, prefer original bytes; otherwise restore lossless .gp snapshot
+      if (!meta.isDirty && meta.filePath) {
+        try {
+          const origBuf = await fs.readFile(meta.filePath);
+          return {
+            filePath: meta.filePath,
+            fileName: meta.fileName || path.basename(meta.filePath),
+            data: new Uint8Array(origBuf),
+            trackIndex: meta.trackIndex ?? 0,
+            barIndex: meta.barIndex ?? 0,
+            isDirty: false,
+            sourceExt: path.extname(meta.filePath).toLowerCase(),
+          };
+        } catch {
+          // Original file moved/deleted -> fall through to lossless backup snapshot
+        }
+      }
+
+      const snapBuf = await fs.readFile(path.join(sessionDir, 'last-score.gp'));
+      return {
+        filePath: meta.filePath ?? null,
+        fileName: meta.fileName || '上次未保存谱子.gp',
+        data: new Uint8Array(snapBuf),
+        trackIndex: meta.trackIndex ?? 0,
+        barIndex: meta.barIndex ?? 0,
+        isDirty: Boolean(meta.isDirty),
+        sourceExt: '.gp',
+      };
+    } catch {
+      return null;
+    }
+  });
+
   ipcMain.handle('app:getVersion', () => app.getVersion());
 }
 

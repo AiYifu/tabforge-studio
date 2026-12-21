@@ -25,6 +25,7 @@ import {
   togglePalmMute,
 } from './scoreEngine';
 import { CHORD_PRESETS, INSTRUMENT_PRESETS, midiToFrequency } from '../music/guitarTheory';
+import { analyzeScoreHarmonyAndScales } from '../music/harmonyAnalyzer';
 import { estimatePitchYin } from '../audio/yinPitch';
 import { optimizeGuitarFingering, transcribeAudioSamples } from '../audio/audioToTab';
 
@@ -231,5 +232,62 @@ describe('Audio Pitch Tracking & Audio-to-Tab Pipeline', () => {
       { positionPreference: 'low' }
     );
     expect(fings[0]).toEqual({ stringNumber: 6, fret: 0 }); // Low E open string
+  });
+});
+
+describe('Music Theory Harmony & Melody Scale Analyzer', () => {
+  it('identifies E Minor key, Em-C-G-D chords, i-VI-III-VII pattern, and Lead scales on demo score', () => {
+    const demo = createDemoScore();
+    const analysis = analyzeScoreHarmonyAndScales(demo);
+
+    expect(analysis.key.rootPc).toBe(4); // E
+    expect(analysis.key.mode).toBe('minor');
+    expect(analysis.chords[0].symbol).toBe('Em');
+    expect(analysis.chords[1].symbol).toBe('C');
+    expect(analysis.chords[2].symbol).toBe('G');
+    expect(analysis.chords[3].symbol).toBe('D');
+    expect(analysis.chords.slice(0, 4).map((c) => c.roman)).toEqual(['i', 'VI', 'III', 'VII']);
+    expect(analysis.patterns.some((p) => p.romanPattern === 'i – VI – III – VII')).toBe(true);
+
+    // Auto-picked Lead Guitar track (index 1)
+    expect(analysis.melodyTrackIndex).toBe(1);
+    expect(analysis.melodyScales.length).toBeGreaterThan(0);
+    expect(analysis.melodyScales[0].rootPc).toBe(4); // E
+    expect(analysis.melodyScales[0].coveragePct).toBeGreaterThanOrEqual(95);
+  });
+
+  it('identifies C Major I-V-vi-IV progression and Major Pentatonic melody', () => {
+    const tex = `
+\\title "Pop Axis"
+\\tempo 100
+\\track ("Chords" "Chd")
+\\instrument acousticguitarsteel
+\\tuning (E4 B3 G3 D3 A2 E2)
+\\ts (4 4)
+(3.5 2.4 0.3 1.2 0.1).1 |
+(3.6 2.5 0.4 0.3 0.2 3.1).1 |
+(0.5 2.4 2.3 1.2 0.1).1 |
+(1.6 3.5 3.4 2.3 1.2 1.1).1
+
+\\track ("Melody" "Mel")
+\\instrument electricguitarclean
+\\tuning (E4 B3 G3 D3 A2 E2)
+5.3.4 7.3.4 5.2.4 8.2.4 |
+5.1.4 8.1.4 5.1.4 8.2.4 |
+5.2.4 7.3.4 5.3.4 7.3.4 |
+5.2.2 5.3.2
+`;
+    const score = alphaTab.importer.ScoreLoader.loadAlphaTex(tex, new alphaTab.Settings());
+    const analysis = analyzeScoreHarmonyAndScales(score);
+
+    expect(analysis.key.rootPc).toBe(0); // C
+    expect(analysis.key.mode).toBe('major');
+    expect(analysis.chords.map((c) => c.symbol)).toEqual(['C', 'G', 'Am', 'F']);
+    expect(analysis.patterns.some((p) => p.romanPattern === 'I – V – vi – IV')).toBe(true);
+    expect(
+      analysis.melodyScales.some(
+        (s) => s.rootPc === 0 && s.scale.id === 'major-pentatonic' && s.coveragePct === 100
+      )
+    ).toBe(true);
   });
 });

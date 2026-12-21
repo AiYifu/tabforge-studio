@@ -10,6 +10,12 @@ export interface FretboardPanelProps {
   activeBeat: alphaTab.model.Beat | null;
   cursorGuitarString: number;
   isPlaying: boolean;
+  scaleOverlay?: {
+    label: string;
+    rootPc: number;
+    pitchClasses: number[];
+  } | null;
+  onClearScaleOverlay?: () => void;
   onSelectFret: (guitarString: number, fret: number) => void;
 }
 
@@ -23,10 +29,16 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
   activeBeat,
   cursorGuitarString,
   isPlaying,
+  scaleOverlay,
+  onClearScaleOverlay,
   onSelectFret,
 }) => {
   const [labelMode, setLabelMode] = useState<'fret' | 'note'>('note');
   const [hoverPos, setHoverPos] = useState<{ s: number; f: number } | null>(null);
+  const scalePcSet = useMemo(
+    () => new Set(scaleOverlay?.pitchClasses ?? []),
+    [scaleOverlay]
+  );
 
   const safeTuning = tuning.length > 0 ? tuning : [64, 59, 55, 50, 45, 40];
   const stringCount = safeTuning.length;
@@ -108,9 +120,32 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
           {capo > 0 && (
             <span className="status-pill warn">变调夹 Capo {capo} 品</span>
           )}
-          <span style={{ color: 'var(--text-muted)' }}>
-            {isPlaying ? '实时播放高亮中' : '提示：直接点击指板任意品格即可写入当前光标位置'}
-          </span>
+          {scaleOverlay && (
+            <span
+              className="status-pill"
+              style={{
+                background: 'rgba(14, 165, 233, 0.16)',
+                color: '#7dd3fc',
+                border: '1px solid rgba(56, 189, 248, 0.45)',
+              }}
+            >
+              音阶指型：{scaleOverlay.label}（蓝框=主音）
+              {onClearScaleOverlay && (
+                <button
+                  onClick={onClearScaleOverlay}
+                  style={{ marginLeft: 4, padding: '0 3px', color: '#7dd3fc', fontSize: 11 }}
+                  title="隐藏指板音阶"
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          )}
+          {!scaleOverlay && (
+            <span style={{ color: 'var(--text-muted)' }}>
+              {isPlaying ? '实时播放高亮中' : '提示：直接点击指板任意品格即可写入当前光标位置'}
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
@@ -272,6 +307,9 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
               const active = activeNotesMap.get(`${gStr}:${fret}`);
               const isHover = hoverPos?.s === gStr && hoverPos?.f === fret;
               const pitch = openMidi + capo + fret;
+              const pc = ((pitch % 12) + 12) % 12;
+              const inScale = scaleOverlay ? scalePcSet.has(pc) : false;
+              const isScaleRoot = scaleOverlay ? pc === scaleOverlay.rootPc : false;
               const txt = labelMode === 'note' ? midiToNoteName(pitch, false) : String(fret);
 
               return (
@@ -289,6 +327,30 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
                     height={stringGap}
                     fill="transparent"
                   />
+                  {inScale && !active && (
+                    <>
+                      <circle
+                        cx={cx}
+                        cy={y}
+                        r={isScaleRoot ? 7.8 : 6.4}
+                        fill={isScaleRoot ? 'rgba(14, 165, 233, 0.36)' : 'rgba(56, 189, 248, 0.18)'}
+                        stroke={isScaleRoot ? '#38bdf8' : 'rgba(125, 211, 252, 0.55)'}
+                        strokeWidth={isScaleRoot ? 1.8 : 1}
+                      />
+                      <text
+                        x={cx}
+                        y={y + 3}
+                        textAnchor="middle"
+                        fill={isScaleRoot ? '#e0f2fe' : '#bae6fd'}
+                        fontSize={8.5}
+                        fontWeight={isScaleRoot ? 800 : 600}
+                        fontFamily="var(--font-mono)"
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        {midiToNoteName(pitch, false)}
+                      </text>
+                    </>
+                  )}
                   {isHover && !active && (
                     <circle
                       cx={cx}

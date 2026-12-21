@@ -37,6 +37,15 @@
 
   --font-sans: 'Segoe UI', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace;
+
+  /* Dynamic UI font scale controlled by A- / A+ */
+  --ui-font-scale: 1;
+  --fs-xs: calc(10.5px * var(--ui-font-scale));
+  --fs-sm: calc(11.5px * var(--ui-font-scale));
+  --fs-md: calc(12.5px * var(--ui-font-scale));
+  --fs-base: calc(13px * var(--ui-font-scale));
+  --fs-lg: calc(14.5px * var(--ui-font-scale));
+  --fs-xl: calc(19px * var(--ui-font-scale));
 }
 
 * {
@@ -55,7 +64,7 @@ body,
   background: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--fs-base);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
@@ -64,7 +73,7 @@ input,
 textarea,
 select {
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
@@ -83,7 +92,7 @@ select:focus {
 
 button {
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--fs-md);
   color: var(--text-primary);
   background: transparent;
   border: 1px solid transparent;
@@ -322,7 +331,7 @@ button:focus-visible {
 }
 
 .left-palette {
-  width: 212px;
+  width: clamp(208px, calc(212px * var(--ui-font-scale)), 268px);
   flex-shrink: 0;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
@@ -340,7 +349,7 @@ button:focus-visible {
 }
 
 .palette-heading {
-  font-size: 11px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.04em;
@@ -365,13 +374,13 @@ button:focus-visible {
 }
 
 .pal-btn {
-  height: 30px;
-  padding: 0 4px;
+  min-height: calc(30px * var(--ui-font-scale));
+  padding: 2px 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   position: relative;
 }
@@ -530,7 +539,7 @@ button:focus-visible {
    Right Side Panel (Practice Mode / Song & Track Inspector)
    ============================================================ */
 .right-drawer {
-  width: 310px;
+  width: clamp(310px, calc(324px * var(--ui-font-scale)), 410px);
   flex-shrink: 0;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
@@ -548,12 +557,14 @@ button:focus-visible {
 
 .drawer-tab {
   flex: 1;
-  height: 36px;
+  min-height: calc(34px * var(--ui-font-scale));
+  padding: 2px 4px;
   border-radius: 0;
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
 }
 
 .drawer-tab.active {
@@ -582,7 +593,7 @@ button:focus-visible {
 }
 
 .panel-block-title {
-  font-size: 12px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-primary);
   display: flex;
@@ -599,7 +610,7 @@ button:focus-visible {
 
 .field-row label {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--fs-md);
   flex-shrink: 0;
 }
 
@@ -611,7 +622,7 @@ button:focus-visible {
 
 .field-col label {
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--fs-sm);
 }
 
 /* ============================================================
@@ -658,15 +669,15 @@ button:focus-visible {
 
 /* Status Bar */
 .status-bar {
-  height: 26px;
+  min-height: calc(26px * var(--ui-font-scale));
   flex-shrink: 0;
   background: #12141a;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
-  font-size: 11px;
+  padding: 2px 12px;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
@@ -684,7 +695,7 @@ button:focus-visible {
   border-radius: 3px;
   font-weight: 600;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-sm);
 }
 
 .status-pill.ok {

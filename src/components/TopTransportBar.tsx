@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
-  ChevronDown,
   Columns2,
   Download,
   FilePlus2,
@@ -18,7 +17,7 @@ import {
   Save,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
+  Sparkles,
   Square,
   Sun,
   Timer,
@@ -49,9 +48,11 @@ export interface TopTransportBarProps {
   layoutMode: 'page' | 'horizontal';
   staveMode: 'both' | 'tabOnly';
   zoom: number;
+  fontScale: number;
   darkPaper: boolean;
   showFretboard: boolean;
   showMixer: boolean;
+  showHarmony: boolean;
   showInspector: boolean;
   onNewScore: () => void;
   onOpenScore: () => void;
@@ -72,10 +73,12 @@ export interface TopTransportBarProps {
   onTogglePracticeMode: () => void;
   onChangeLayoutMode: (mode: 'page' | 'horizontal') => void;
   onToggleStaveMode: () => void;
-  onChangeZoom: (zoom: number) => void;
+  onChangeZoom: (deltaOrReset: number | 'reset') => void;
+  onChangeFontScale: (deltaOrReset: number | 'reset') => void;
   onToggleDarkPaper: () => void;
   onToggleFretboard: () => void;
   onToggleMixer: () => void;
+  onToggleHarmony: () => void;
   onToggleInspector: () => void;
   onOpenShortcuts: () => void;
 }
@@ -133,14 +136,8 @@ export const TopTransportBar: React.FC<TopTransportBarProps> = (props) => {
         </button>
 
         <div className="menu-anchor" ref={exportRef}>
-          <button
-            className={`tb-btn ${exportOpen ? 'active' : ''}`}
-            title="导出为多种格式"
-            onClick={() => setExportOpen((v) => !v)}
-          >
-            <Download size={15} />
-            <span>导出</span>
-            <ChevronDown size={12} />
+        <button className="tb-btn icon-only" title="导出为多种格式 (.gp / .gp5 / .mid / .tex / .pdf)" onClick={() => setExportOpen((v) => !v)}>
+            <Download size={14} />
           </button>
           {exportOpen && (
             <div className="dropdown-menu">
@@ -316,12 +313,11 @@ export const TopTransportBar: React.FC<TopTransportBarProps> = (props) => {
           <Repeat size={15} />
         </button>
         <button
-          className={`tb-btn ${props.practiceModeOpen ? 'active' : ''}`}
+          className={`tb-btn icon-only ${props.practiceModeOpen ? 'active' : ''}`}
           title="练习模式：渐进提速 / 区间循环 / 伴奏静音 / 调音监测 (F6)"
           onClick={props.onTogglePracticeMode}
         >
           <Gauge size={14} />
-          <span>练习</span>
         </button>
       </div>
 
@@ -347,22 +343,55 @@ export const TopTransportBar: React.FC<TopTransportBarProps> = (props) => {
         <button
           className="tb-btn icon-only"
           title="缩小乐谱"
-          onClick={() => props.onChangeZoom(Math.max(0.6, Number((props.zoom - 0.1).toFixed(2))))}
+          onClick={() => props.onChangeZoom(-0.1)}
         >
           <ZoomOut size={14} />
         </button>
-        <span
-          className="tabular-nums"
-          style={{ fontSize: 11, color: 'var(--text-secondary)', minWidth: 34, textAlign: 'center' }}
+        <button
+          className="tb-btn tabular-nums"
+          style={{ padding: '0 3px', fontSize: 11 }}
+          title="乐谱缩放（点击重置为 100%）"
+          onClick={() => props.onChangeZoom('reset')}
         >
           {Math.round(props.zoom * 100)}%
-        </span>
+        </button>
         <button
           className="tb-btn icon-only"
           title="放大乐谱"
-          onClick={() => props.onChangeZoom(Math.min(1.6, Number((props.zoom + 0.1).toFixed(2))))}
+          onClick={() => props.onChangeZoom(0.1)}
         >
           <ZoomIn size={14} />
+        </button>
+
+        <div className="top-divider" />
+
+        {/* UI Font Size A- / A+ */}
+        <button
+          className="tb-btn"
+          style={{ padding: '0 5px', fontWeight: 700, fontSize: 11 }}
+          title={`缩小界面字体（当前 ${Math.round(props.fontScale * 100)}%）`}
+          disabled={props.fontScale <= 0.85}
+          onClick={() => props.onChangeFontScale(-0.1)}
+        >
+          A-
+        </button>
+        <button
+          className="tb-btn"
+          style={{
+            padding: '0 5px',
+            fontWeight: 700,
+            fontSize: 12,
+            color: props.fontScale !== 1 ? 'var(--accent-hover)' : undefined,
+          }}
+          title={`放大界面字体（当前 ${Math.round(props.fontScale * 100)}%，右键重置 100%）`}
+          disabled={props.fontScale >= 1.45}
+          onClick={() => props.onChangeFontScale(0.1)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            props.onChangeFontScale('reset');
+          }}
+        >
+          A+
         </button>
 
         <button
@@ -380,28 +409,28 @@ export const TopTransportBar: React.FC<TopTransportBarProps> = (props) => {
           title="虚拟吉他指板 (F5)"
           onClick={props.onToggleFretboard}
         >
-          <Guitar size={15} />
+          <Guitar size={14} />
         </button>
         <button
           className={`tb-btn icon-only ${props.showMixer ? 'active' : ''}`}
-          title="多音轨混音台与全局小节视图 (F7)"
+          title="多音轨混音台 (F7)"
           onClick={props.onToggleMixer}
         >
-          <LayoutList size={15} />
+          <LayoutList size={14} />
         </button>
         <button
-          className={`tb-btn icon-only ${props.showInspector ? 'active' : ''}`}
-          title="曲谱与音轨检视器"
-          onClick={props.onToggleInspector}
+          className={`tb-btn icon-only ${props.showHarmony ? 'active' : ''}`}
+          title="和声与旋律音阶乐理分析 (F4)"
+          onClick={props.onToggleHarmony}
         >
-          <SlidersHorizontal size={15} />
+          <Sparkles size={14} />
         </button>
         <button
           className="tb-btn icon-only"
-          title="吉他谱快捷键指南"
+          title="快捷键指南"
           onClick={props.onOpenShortcuts}
         >
-          <HelpCircle size={15} />
+          <HelpCircle size={14} />
         </button>
       </div>
     </header>

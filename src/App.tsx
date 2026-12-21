@@ -55,6 +55,7 @@ import {
   updateTrackProperties,
 } from './score/scoreEngine';
 import { ChordPreset, InstrumentPreset, midiToNoteName } from './music/guitarTheory';
+import { analyzeScoreHarmonyAndScales, ScaleMatch } from './music/harmonyAnalyzer';
 import { TopTransportBar } from './components/TopTransportBar';
 import { ActiveBeatInspector, EditionPalette } from './components/EditionPalette';
 import { ScoreViewport, ScoreViewportHandle } from './components/ScoreViewport';
@@ -62,6 +63,10 @@ import { FretboardPanel } from './components/FretboardPanel';
 import { TrackMixerPanel, TrackMixState } from './components/TrackMixerPanel';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PracticeConfig, PracticeModePanel } from './components/PracticeModePanel';
+import {
+  FretboardScaleOverlay,
+  HarmonyAnalysisPanel,
+} from './components/HarmonyAnalysisPanel';
 import { AudioTranscribeModal } from './components/AudioTranscribeModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 
@@ -121,11 +126,26 @@ export const App: React.FC = () => {
   const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>('page');
   const [staveMode, setStaveMode] = useState<'both' | 'tabOnly'>('both');
   const [zoom, setZoom] = useState<number>(1.0);
+  const [fontScale, setFontScale] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('tabforge.fontScale'));
+      if (Number.isFinite(saved) && saved >= 0.85 && saved <= 1.45) return saved;
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
   const [darkPaper, setDarkPaper] = useState<boolean>(false);
   const [showFretboard, setShowFretboard] = useState<boolean>(true);
   const [showMixer, setShowMixer] = useState<boolean>(true);
   const [bottomTab, setBottomTab] = useState<'fretboard' | 'mixer' | 'both'>('fretboard');
-  const [rightDrawer, setRightDrawer] = useState<'none' | 'practice' | 'inspector'>('practice');
+  const [rightDrawer, setRightDrawer] = useState<'none' | 'practice' | 'harmony' | 'inspector'>(
+    'harmony'
+  );
+
+  // Automatic Music Theory (Harmony & Melody Scale) state
+  const [melodyTrackOverride, setMelodyTrackOverride] = useState<number | 'auto'>('auto');
+  const [scaleOverlay, setScaleOverlay] = useState<FretboardScaleOverlay | null>(null);
 
   // Modals & toast
   const [audioModalOpen, setAudioModalOpen] = useState(false);
@@ -156,6 +176,26 @@ export const App: React.FC = () => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  // Persist & apply global UI font scale CSS variable
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-font-scale', String(fontScale));
+    try {
+      localStorage.setItem('tabforge.fontScale', String(fontScale));
+    } catch {
+      // ignore
+    }
+  }, [fontScale]);
+
+  // Automatic Harmony & Melody Scale Analysis whenever score changes or melody track selector changes
+  const harmonyAnalysis = useMemo(() => {
+    // Depend on scoreVersion so edits trigger re-analysis cleanly
+    void scoreVersion;
+    return analyzeScoreHarmonyAndScales(
+      score,
+      melodyTrackOverride === 'auto' ? undefined : melodyTrackOverride
+    );
+  }, [score, scoreVersion, melodyTrackOverride]);
 
   // Sync window title in Electron
   useEffect(() => {
@@ -229,6 +269,20 @@ export const App: React.FC = () => {
         completedLoops: 0,
         currentSpeedPct: p.startSpeedPct,
       }));
+      setMelodyTrackOverride('auto');
+      // Immediately run music theory analysis and project top detected scale on fretboard if notes exist
+      const autoAnalysis = analyzeScoreHarmonyAndScales(newScore);
+      const topScale = autoAnalysis.melodyScales[0] ?? autoAnalysis.allTrackScales[0];
+      if (autoAnalysis.totalAnalyzedNotes > 0 && topScale) {
+        setScaleOverlay({
+          label: topScale.labelZh,
+          rootPc: topScale.rootPc,
+          pitchClasses: topScale.pitchClasses,
+        });
+      } else {
+        setScaleOverlay(null);
+      }
+      return autoAnalysis;
     },
     []
   );
@@ -277,8 +331,19 @@ export const App: React.FC = () => {
     (bytes: Uint8Array, name: string, path: string | null) => {
       try {
         const loaded = loadScoreFromBytes(bytes, name);
-        loadNewScoreInstance(loaded, name, path);
-        showToast(`已成功导入「${loaded.title || name}」(${loaded.tracks.length} 轨 · ${loaded.masterBars.length} 小节)`);
+        const analysis = loadNewScoreInstance(loaded, name, path);
+        setRightDrawer('harmony');
+        const topScale = analysis.melodyScales[0] ?? analysis.allTrackScales[0];
+        const firstChords = analysis.chords
+          .filter((c) => c.symbol !== 'N.C.')
+          .slice(0, 4)
+          .map((c) => c.symbol)
+          .join('→');
+        showToast(
+          `已导入「${loaded.title || name}」｜自动分析：${analysis.key.labelZh}` +
+            (firstChords ? ` · 和声 ${firstChords}` : '') +
+            (topScale ? ` · 音阶 ${topScale.labelZh}` : '')
+        );
       } catch (err) {
         showToast(
           `无法解析文件 ${name}：${err instanceof Error ? err.message : '格式不支持或文件损坏'}`
@@ -719,7 +784,10 @@ export const App: React.FC = () => {
   // Global hotkeys (F-keys + Ctrl+O/S/N) + Electron menu actions
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
-      if (e.key === 'F5') {
+      if (e.key === 'F4') {
+        e.preventDefault();
+        setRightDrawer((d) => (d === 'harmony' ? 'none' : 'harmony'));
+      } else if (e.key === 'F5') {
         e.preventDefault();
         setShowFretboard((v) => !v);
       } else if (e.key === 'F6') {
@@ -829,8 +897,20 @@ export const App: React.FC = () => {
         case 'view:practice':
           setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'));
           break;
+        case 'view:harmony':
+          setRightDrawer((d) => (d === 'harmony' ? 'none' : 'harmony'));
+          break;
         case 'view:inspector':
           setRightDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'));
+          break;
+        case 'view:font-in':
+          setFontScale((s) => Math.min(1.45, Number((s + 0.1).toFixed(2))));
+          break;
+        case 'view:font-out':
+          setFontScale((s) => Math.max(0.85, Number((s - 0.1).toFixed(2))));
+          break;
+        case 'view:font-reset':
+          setFontScale(1.0);
           break;
         case 'view:fretboard':
           setShowFretboard((v) => !v);
@@ -1052,9 +1132,11 @@ export const App: React.FC = () => {
         layoutMode={layoutMode}
         staveMode={staveMode}
         zoom={zoom}
+        fontScale={fontScale}
         darkPaper={darkPaper}
         showFretboard={showFretboard}
         showMixer={showMixer}
+        showHarmony={rightDrawer === 'harmony'}
         showInspector={rightDrawer === 'inspector'}
         onNewScore={handleNewScore}
         onOpenScore={() => void handleOpenScore()}
@@ -1088,10 +1170,29 @@ export const App: React.FC = () => {
         }
         onChangeLayoutMode={setLayoutMode}
         onToggleStaveMode={() => setStaveMode((m) => (m === 'both' ? 'tabOnly' : 'both'))}
-        onChangeZoom={setZoom}
+        onChangeZoom={(d) => {
+          setZoom((prev) =>
+            d === 'reset'
+              ? 1.0
+              : Math.max(0.6, Math.min(1.6, Number((prev + d).toFixed(2))))
+          );
+        }}
+        onChangeFontScale={(d) => {
+          setFontScale((prev) => {
+            const next =
+              d === 'reset'
+                ? 1.0
+                : Math.max(0.85, Math.min(1.45, Number((prev + d).toFixed(2))));
+            showToast(`界面字体缩放：${Math.round(next * 100)}%`);
+            return next;
+          });
+        }}
         onToggleDarkPaper={() => setDarkPaper((d) => !d)}
         onToggleFretboard={() => setShowFretboard((v) => !v)}
         onToggleMixer={() => setShowMixer((v) => !v)}
+        onToggleHarmony={() =>
+          setRightDrawer((d) => (d === 'harmony' ? 'none' : 'harmony'))
+        }
         onToggleInspector={() =>
           setRightDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'))
         }
@@ -1236,6 +1337,8 @@ export const App: React.FC = () => {
                   activeBeat={isPlaying && playedBeat ? playedBeat : currentBeat}
                   cursorGuitarString={cursor.guitarString}
                   isPlaying={isPlaying}
+                  scaleOverlay={scaleOverlay}
+                  onClearScaleOverlay={() => setScaleOverlay(null)}
                   onSelectFret={(gStr, fret) => {
                     const targetCursor = { ...cursor, guitarString: gStr };
                     setCursor(targetCursor);
@@ -1286,25 +1389,60 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        {/* Right Drawer: Practice Mode OR Song/Track Inspector */}
+        {/* Right Drawer: Harmony Analysis / Practice Mode / Song & Track Inspector */}
         {rightDrawer !== 'none' && (
           <aside className="right-drawer">
             <div className="drawer-tabs">
               <button
+                className={`drawer-tab ${rightDrawer === 'harmony' ? 'active' : ''}`}
+                onClick={() => setRightDrawer('harmony')}
+              >
+                乐理分析 (F4)
+              </button>
+              <button
                 className={`drawer-tab ${rightDrawer === 'practice' ? 'active' : ''}`}
                 onClick={() => setRightDrawer('practice')}
               >
-                练习模式 (F6)
+                练习 (F6)
               </button>
               <button
                 className={`drawer-tab ${rightDrawer === 'inspector' ? 'active' : ''}`}
                 onClick={() => setRightDrawer('inspector')}
               >
-                曲谱 / 音轨检视
+                检视
               </button>
             </div>
 
-            {rightDrawer === 'practice' ? (
+            {rightDrawer === 'harmony' ? (
+              <HarmonyAnalysisPanel
+                score={score}
+                analysis={harmonyAnalysis}
+                selectedTrackOverride={melodyTrackOverride}
+                currentBarIndex={displayBarNumber - 1}
+                activeScaleOverlay={scaleOverlay}
+                onChangeMelodyTrack={setMelodyTrackOverride}
+                onJumpToBar={(barIdx) => {
+                  const nextC = clampCursor(score, { ...cursor, barIndex: barIdx, beatIndex: 0 });
+                  setCursor(nextC);
+                  if (isPlaying) viewportRef.current?.jumpToBar(barIdx);
+                  viewportRef.current?.focusCanvas();
+                }}
+                onToggleScaleOverlay={(sm: ScaleMatch) => {
+                  setScaleOverlay((prev) =>
+                    prev && prev.label === sm.labelZh
+                      ? null
+                      : {
+                          label: sm.labelZh,
+                          rootPc: sm.rootPc,
+                          pitchClasses: sm.pitchClasses,
+                        }
+                  );
+                  if (!showFretboard) setShowFretboard(true);
+                  if (bottomTab === 'mixer') setBottomTab('fretboard');
+                }}
+                onClearScaleOverlay={() => setScaleOverlay(null)}
+              />
+            ) : rightDrawer === 'practice' ? (
               <PracticeModePanel
                 totalBars={score.masterBars.length}
                 baseBpm={score.tempo || 120}
@@ -1407,9 +1545,12 @@ export const App: React.FC = () => {
           defaultBpm={score.tempo || 120}
           onClose={() => setAudioModalOpen(false)}
           onApplyAsNewScore={(newScore, name) => {
-            loadNewScoreInstance(newScore, `${name}.gp`, null);
+            const analysis = loadNewScoreInstance(newScore, `${name}.gp`, null);
+            setRightDrawer('harmony');
             setIsDirty(true);
-            showToast(`音频扒谱已生成「${name}」，可立即播放与微调！`);
+            showToast(
+              `音频扒谱已生成「${name}」｜自动分析：${analysis.key.labelZh}`
+            );
           }}
         />
       )}

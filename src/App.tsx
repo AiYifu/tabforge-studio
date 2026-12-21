@@ -68,7 +68,11 @@ import { TopTransportBar } from './components/TopTransportBar';
 import { ActiveBeatInspector, EditionPalette } from './components/EditionPalette';
 import { ScoreViewport, ScoreViewportHandle } from './components/ScoreViewport';
 import { FretboardPanel } from './components/FretboardPanel';
-import { TrackMixerPanel, TrackMixState } from './components/TrackMixerPanel';
+import {
+  TrackMixerPanel,
+  TrackMixState,
+  TrackSoundingActivity,
+} from './components/TrackMixerPanel';
 import { InspectorPanel } from './components/InspectorPanel';
 import { PracticeConfig, PracticeModePanel } from './components/PracticeModePanel';
 import {
@@ -1438,6 +1442,84 @@ export const App: React.FC = () => {
     isPlaying && playedBeat ? playedBeat.voice.bar.index + 1 : cursor.barIndex + 1;
   const activeBottomDockVisible = showBottomDock && (showFretboard || showMixer);
 
+  // Compute exact real-time sounding state & VU level for EVERY track during playback
+  const soundingTracks = useMemo<Record<number, TrackSoundingActivity>>(() => {
+    const map: Record<number, TrackSoundingActivity> = {};
+    if (!isPlaying || !playedBeat) return map;
+
+    const barIdx = playedBeat.voice.bar.index;
+    const inBarTick = playedBeat.playbackStart;
+    const anySolo = Object.values(mixState).some((m) => m.solo);
+
+    score.tracks.forEach((track, tIdx) => {
+      const mix = mixState[tIdx] ?? { mute: false, solo: false, volume: 1 };
+      const audible = !mix.mute && (!anySolo || mix.solo) && mix.volume > 0.01;
+      if (!audible) {
+        map[tIdx] = { isSounding: false, level: 0, noteLabel: '' };
+        return;
+      }
+
+      const staff = track.staves[0];
+      const bar = staff?.bars[barIdx];
+      if (!bar) {
+        map[tIdx] = { isSounding: false, level: 0, noteLabel: '' };
+        return;
+      }
+
+      // Locate beat active at this exact in-bar playback tick
+      let activeBeat: alphaTab.model.Beat | null = null;
+      for (const voice of bar.voices) {
+        for (const b of voice.beats) {
+          if (b.isRest || b.isEmpty || b.notes.length === 0) continue;
+          const start = b.playbackStart;
+          const end = start + Math.max(1, b.playbackDuration);
+          if (inBarTick >= start && inBarTick < end) {
+            activeBeat = b;
+            break;
+          }
+        }
+        if (activeBeat) break;
+      }
+
+      if (!activeBeat) {
+        map[tIdx] = { isSounding: false, level: 0, noteLabel: '' };
+        return;
+      }
+
+      // Compute VU level from dynamics (0..7), note density, and fader volume
+      const dynNorm = Math.min(1, Math.max(0.35, (Number(activeBeat.dynamics) + 2) / 9));
+      const densityBoost = Math.min(0.25, (activeBeat.notes.length - 1) * 0.07);
+      const level = Math.max(0.22, Math.min(1, (dynNorm + densityBoost) * Math.min(1.2, mix.volume)));
+
+      let noteLabel = '发声中';
+      if (staff?.isPercussion) {
+        noteLabel = '鼓点';
+      } else {
+        const names = activeBeat.notes
+          .filter((n) => !n.isDead && Number.isFinite(n.realValue))
+          .slice(0, 3)
+          .map((n) => midiToNoteName(n.realValue, false));
+        if (names.length > 0) noteLabel = names.join(' ');
+      }
+
+      map[tIdx] = { isSounding: true, level, noteLabel };
+    });
+
+    return map;
+  }, [isPlaying, playedBeat, score, mixState]);
+
+  const activeSoundingTrackList = useMemo(
+    () =>
+      score.tracks
+        .map((t, idx) => ({
+          idx,
+          name: t.shortName || t.name || `Track ${idx + 1}`,
+          activity: soundingTracks[idx],
+        }))
+        .filter((item) => item.activity?.isSounding),
+    [score.tracks, soundingTracks]
+  );
+
   return (
     <div className="app-shell">
       {/* Hidden browser file fallbacks */}
@@ -1662,7 +1744,23 @@ export const App: React.FC = () => {
                 {theoryOverlay.showScales ? '✓ ' : ''}谱面音阶
               </button>
 
-              {harmonyAnalysis.totalAnalyzedNotes > 0 && (
+              {isPlaying && activeSoundingTrackList.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  {activeSoundingTrackList.map((item) => (
+                    <button
+                      key={item.idx}
+                      className="ribbon-sounding-pill"
+                      title={`「${item.name}」正在发声 (${item.activity.noteLabel}) — 点击切换查看该轨谱面`}
+                      onClick={() => handleSelectTrack(item.idx)}
+                    >
+                      <span className="sounding-dot" style={{ width: 6, height: 6 }} />
+                      <span>{item.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!isPlaying && harmonyAnalysis.totalAnalyzedNotes > 0 && (
                 <button
                   className="ribbon-chip"
                   style={{ borderStyle: 'dashed', color: 'var(--text-primary)' }}
@@ -1834,6 +1932,8 @@ export const App: React.FC = () => {
                       activeTrackIndex={cursor.trackIndex}
                       visibleTrackIndexes={visibleTrackIndexes}
                       activeBarIndex={displayBarNumber - 1}
+                      isPlaying={isPlaying}
+                      soundingTracks={soundingTracks}
                       loopRange={
                         practice.enabled || loopEnabled
                           ? { start: practice.startBar, end: practice.endBar }

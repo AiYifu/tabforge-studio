@@ -436,6 +436,95 @@ button:focus-visible {
   color: #7dd3fc;
 }
 
+/* Live Sounding Track Visual Highlights */
+@keyframes pulseSoundDot {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0.72;
+  }
+}
+
+.sounding-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.9);
+  flex-shrink: 0;
+  animation: pulseSoundDot 520ms ease-in-out infinite;
+}
+
+.sounding-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ade80;
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.track-row-sounding {
+  background: linear-gradient(
+    90deg,
+    rgba(34, 197, 94, 0.2) 0%,
+    rgba(229, 160, 13, 0.14) 55%,
+    rgba(34, 197, 94, 0.08) 100%
+  ) !important;
+  box-shadow: inset 3px 0 0 #22c55e, inset 0 1px 0 rgba(34, 197, 94, 0.35), inset 0 -1px 0 rgba(34, 197, 94, 0.35);
+}
+
+.track-row-idle-playing {
+  opacity: 0.52;
+  transition: opacity 140ms ease;
+}
+
+.vu-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  padding: 2px 3px;
+  background: #101319;
+  border: 1px solid #2b3140;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.vu-bar {
+  width: 3px;
+  border-radius: 1px;
+  transition: height 75ms ease, background-color 75ms ease;
+}
+
+.ribbon-sounding-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  background: rgba(34, 197, 94, 0.18);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: #86efac;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ribbon-sounding-pill:hover {
+  background: rgba(34, 197, 94, 0.28);
+}
+
 .palette-section {
   display: flex;
   flex-direction: column;
@@ -580,24 +669,25 @@ button:focus-visible {
 
 /* alphaTab playback cursor & selection styling */
 .at-cursor-bar {
-  background: rgba(229, 160, 13, 0.14);
+  background: rgba(229, 160, 13, 0.22);
   z-index: 5 !important;
 }
 
 .at-selection div {
-  background: rgba(59, 130, 246, 0.18);
+  background: rgba(59, 130, 246, 0.2);
   z-index: 6 !important;
 }
 
 .at-cursor-beat {
-  background: rgba(229, 160, 13, 0.9);
-  width: 3px !important;
+  background: #f59e0b;
+  width: 3.5px !important;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
   z-index: 8 !important;
 }
 
 .at-highlight * {
-  fill: #c2410c;
-  stroke: #c2410c;
+  fill: #ea580c !important;
+  stroke: #ea580c !important;
 }
 
 /* Interactive Guitar Pro Editing Caret Overlay */

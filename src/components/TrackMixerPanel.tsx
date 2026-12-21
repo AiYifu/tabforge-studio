@@ -14,11 +14,19 @@ export interface TrackMixState {
   volume: number; // 0..1.5
 }
 
+export interface TrackSoundingActivity {
+  isSounding: boolean;
+  level: number; // 0..1 intensity for LED VU meter
+  noteLabel: string;
+}
+
 export interface TrackMixerPanelProps {
   score: alphaTab.model.Score;
   activeTrackIndex: number;
   visibleTrackIndexes: number[];
   activeBarIndex: number;
+  isPlaying: boolean;
+  soundingTracks: Record<number, TrackSoundingActivity>;
   loopRange: { start: number; end: number } | null;
   mixState: Record<number, TrackMixState>;
   onSelectTrack: (trackIndex: number) => void;
@@ -115,8 +123,8 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
         >
           <thead>
             <tr style={{ background: '#191c22', borderBottom: '1px solid var(--border-subtle)' }}>
-              <th style={{ width: 320, textAlign: 'left', padding: '3px 10px', color: 'var(--text-muted)', fontWeight: 600 }}>
-                音轨 / 混音控制
+              <th style={{ width: 390, textAlign: 'left', padding: '3px 10px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                音轨 / 实时发声状态 & 混音
               </th>
               <th style={{ textAlign: 'left', padding: '3px 8px', color: 'var(--text-muted)', fontWeight: 600 }}>
                 全局小节总览 (Global View)
@@ -130,25 +138,37 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
               const staff = track.staves[0];
               const mix = props.mixState[tIdx] ?? { mute: false, solo: false, volume: 1 };
               const color = trackColorHex(track);
+              const activity = props.soundingTracks[tIdx];
+              const isSounding = props.isPlaying && Boolean(activity?.isSounding);
+              const level = isSounding ? activity.level : 0;
+
+              const rowClass = isSounding
+                ? 'track-row-sounding'
+                : props.isPlaying
+                  ? 'track-row-idle-playing'
+                  : '';
 
               return (
                 <tr
                   key={tIdx}
+                  className={rowClass}
                   style={{
-                    background: isSelected ? 'rgba(229, 160, 13, 0.08)' : 'transparent',
+                    background: !isSounding && isSelected ? 'rgba(229, 160, 13, 0.08)' : undefined,
                     borderBottom: '1px solid var(--border-subtle)',
                   }}
                 >
                   {/* Left: Track Controls */}
-                  <td style={{ padding: '4px 8px', verticalAlign: 'middle' }}>
+                  <td style={{ padding: '5px 8px', verticalAlign: 'middle' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <div
                         style={{
-                          width: 4,
-                          height: 26,
+                          width: isSounding ? 5 : 4,
+                          height: 28,
                           borderRadius: 2,
-                          background: color,
+                          background: isSounding ? '#22c55e' : color,
+                          boxShadow: isSounding ? '0 0 10px rgba(34, 197, 94, 0.9)' : 'none',
                           flexShrink: 0,
+                          transition: 'all 100ms ease',
                         }}
                       />
                       <button
@@ -166,19 +186,34 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
                       >
                         <div
                           style={{
-                            fontWeight: 600,
-                            color: isSelected ? 'var(--accent-hover)' : 'var(--text-primary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontWeight: isSounding ? 700 : 600,
+                            color: isSounding
+                              ? '#ffffff'
+                              : isSelected
+                                ? 'var(--accent-hover)'
+                                : 'var(--text-primary)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                           }}
                         >
-                          {tIdx + 1}. {track.name || `Track ${tIdx + 1}`}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {tIdx + 1}. {track.name || `Track ${tIdx + 1}`}
+                          </span>
+                          {isSounding && (
+                            <span className="sounding-badge">
+                              <span className="sounding-dot" style={{ width: 6, height: 6 }} />
+                              {activity.noteLabel || '发声中'}
+                            </span>
+                          )}
                         </div>
                         <div
                           style={{
                             fontSize: 10,
-                            color: 'var(--text-muted)',
+                            color: isSounding ? '#bbf7d0' : 'var(--text-muted)',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -189,6 +224,26 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
                             ? ` · ${formatTuningLabel(staff.tuning)}`
                             : ''}
                         </div>
+                      </div>
+
+                      {/* Real-time 5-segment LED VU Meter */}
+                      <div className="vu-meter" title={isSounding ? '正在发声' : '静音/休止'}>
+                        {[0.18, 0.36, 0.56, 0.76, 0.92].map((thresh, bI) => {
+                          const lit = level >= thresh;
+                          const segColor =
+                            bI >= 4 ? '#f97316' : bI >= 3 ? '#facc15' : '#22c55e';
+                          return (
+                            <span
+                              key={bI}
+                              className="vu-bar"
+                              style={{
+                                height: lit ? `${6 + bI * 1.6}px` : '3px',
+                                backgroundColor: lit ? segColor : '#252a36',
+                                boxShadow: lit ? `0 0 4px ${segColor}` : 'none',
+                              }}
+                            />
+                          );
+                        })}
                       </div>
 
                       {/* Solo / Mute */}
@@ -259,6 +314,7 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
                         const inLoop =
                           loopRange !== null && bIdx >= loopRange.start && bIdx <= loopRange.end;
 
+                        const isBarSoundingNow = isCurBar && isSounding;
                         return (
                           <button
                             key={bIdx}
@@ -270,24 +326,33 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
                               height: 22,
                               padding: 0,
                               fontSize: 10,
+                              fontWeight: isBarSoundingNow ? 800 : 500,
                               fontFamily: 'var(--font-mono)',
                               borderRadius: 3,
-                              background: hasNotes
-                                ? isCurBar && isSelected
-                                  ? '#e5a00d'
-                                  : `${color}55`
-                                : '#1b1f27',
-                              color:
-                                hasNotes && isCurBar && isSelected
+                              background: isBarSoundingNow
+                                ? '#22c55e'
+                                : hasNotes
+                                  ? isCurBar && isSelected
+                                    ? '#e5a00d'
+                                    : `${color}55`
+                                  : '#1b1f27',
+                              color: isBarSoundingNow
+                                ? '#052e16'
+                                : hasNotes && isCurBar && isSelected
                                   ? '#111318'
                                   : hasNotes
                                     ? '#f3f4f6'
                                     : '#64748b',
-                              border: isCurBar
-                                ? '1.5px solid #f5b427'
-                                : inLoop
-                                  ? '1.5px solid #3b82f6'
-                                  : '1px solid #2e3442',
+                              border: isBarSoundingNow
+                                ? '1.5px solid #86efac'
+                                : isCurBar
+                                  ? '1.5px solid #f5b427'
+                                  : inLoop
+                                    ? '1.5px solid #3b82f6'
+                                    : '1px solid #2e3442',
+                              boxShadow: isBarSoundingNow
+                                ? '0 0 10px rgba(34, 197, 94, 0.75)'
+                                : 'none',
                             }}
                           >
                             {bIdx + 1}

@@ -1,0 +1,364 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  session,
+  shell,
+} from 'electron';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const APP_SCHEME = 'tabforge';
+const DIST_DIR = path.resolve(__dirname, '../dist');
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let pendingOpenPath: string | null = null;
+
+function getMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  const map: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
+    '.cjs': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.otf': 'font/otf',
+    '.eot': 'application/vnd.ms-fontobject',
+    '.sf2': 'application/octet-stream',
+    '.sf3': 'application/octet-stream',
+    '.wasm': 'application/wasm',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+function sendMenuAction(action: string): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('menu:action', action);
+  }
+}
+
+function buildAppMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: '文件 (File)',
+      submenu: [
+        { label: '新建曲谱', accelerator: 'CmdOrCtrl+N', click: () => sendMenuAction('file:new') },
+        { label: '打开吉他谱 (GP3/GP4/GP5/GPX/GP)...', accelerator: 'CmdOrCtrl+O', click: () => sendMenuAction('file:open') },
+        { label: '音频自动扒谱 (Audio to Tab)...', accelerator: 'CmdOrCtrl+Shift+A', click: () => sendMenuAction('audio:transcribe') },
+        { type: 'separator' },
+        { label: '保存', accelerator: 'CmdOrCtrl+S', click: () => sendMenuAction('file:save') },
+        { label: '另存为 Guitar Pro (.gp)...', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendMenuAction('file:export-gp') },
+        { label: '导出 Guitar Pro 5 (.gp5)...', click: () => sendMenuAction('file:export-gp5') },
+        { label: '导出 MIDI (.mid)...', click: () => sendMenuAction('file:export-midi') },
+        { label: '导出 alphaTex (.tex)...', click: () => sendMenuAction('file:export-tex') },
+        { label: '导出高清乐谱 PDF...', accelerator: 'CmdOrCtrl+P', click: () => sendMenuAction('file:export-pdf') },
+        { type: 'separator' },
+        { role: 'quit', label: '退出' },
+      ],
+    },
+    {
+      label: '编辑 (Edit)',
+      submenu: [
+        { label: '撤销', accelerator: 'CmdOrCtrl+Z', click: () => sendMenuAction('edit:undo') },
+        { label: '重做', accelerator: 'CmdOrCtrl+Y', click: () => sendMenuAction('edit:redo') },
+        { type: 'separator' },
+        { label: '复制当前拍', accelerator: 'CmdOrCtrl+C', click: () => sendMenuAction('edit:copy-beat') },
+        { label: '粘贴到当前拍', accelerator: 'CmdOrCtrl+V', click: () => sendMenuAction('edit:paste-beat') },
+        { label: '复制当前小节', accelerator: 'CmdOrCtrl+Shift+C', click: () => sendMenuAction('edit:copy-bar') },
+        { label: '插入新小节', accelerator: 'CmdOrCtrl+Insert', click: () => sendMenuAction('edit:insert-bar') },
+        { label: '删除当前小节', accelerator: 'CmdOrCtrl+Shift+Delete', click: () => sendMenuAction('edit:delete-bar') },
+      ],
+    },
+    {
+      label: '播放与练习 (Play)',
+      submenu: [
+        { label: '播放 / 暂停', click: () => sendMenuAction('play:toggle') },
+        { label: '停止并回到开头', click: () => sendMenuAction('play:stop') },
+        { type: 'separator' },
+        { label: '切换节拍器', accelerator: 'F9', click: () => sendMenuAction('play:metronome') },
+        { label: '切换预备拍 (Count-In)', accelerator: 'F10', click: () => sendMenuAction('play:countin') },
+        { label: '切换区间循环', accelerator: 'F8', click: () => sendMenuAction('play:loop') },
+        { label: '打开 / 关闭练习模式', accelerator: 'F6', click: () => sendMenuAction('view:practice') },
+      ],
+    },
+    {
+      label: '视图 (View)',
+      submenu: [
+        { label: '页面排版 (Page)', click: () => sendMenuAction('view:layout-page') },
+        { label: '水平卷轴 (Horizontal)', click: () => sendMenuAction('view:layout-horizontal') },
+        { type: 'separator' },
+        { label: '切换虚拟指板', accelerator: 'F5', click: () => sendMenuAction('view:fretboard') },
+        { label: '切换音轨混音台', accelerator: 'F7', click: () => sendMenuAction('view:tracks') },
+        { label: '切换曲谱信息检视器', click: () => sendMenuAction('view:inspector') },
+        { type: 'separator' },
+        { label: '放大乐谱', accelerator: 'CmdOrCtrl+=', click: () => sendMenuAction('view:zoom-in') },
+        { label: '缩小乐谱', accelerator: 'CmdOrCtrl+-', click: () => sendMenuAction('view:zoom-out') },
+        { label: '重置缩放', accelerator: 'CmdOrCtrl+0', click: () => sendMenuAction('view:zoom-reset') },
+        { type: 'separator' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+      ],
+    },
+  ];
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 1120,
+    minHeight: 700,
+    backgroundColor: '#161920',
+    title: 'TabForge Studio — Guitar Tablature Workstation',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      webSecurity: true,
+    },
+  });
+
+  // Allow microphone permission for live guitar tuner & practice pitch check
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    if (permission === 'media') {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadURL(`${APP_SCHEME}://app/index.html`);
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingOpenPath && mainWindow) {
+      mainWindow.webContents.send('file:open-external', pendingOpenPath);
+      pendingOpenPath = null;
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function registerAppProtocol(): void {
+  protocol.handle(APP_SCHEME, async (request) => {
+    const url = new URL(request.url);
+    let relPath = decodeURIComponent(url.pathname);
+    if (relPath === '/' || relPath === '') {
+      relPath = '/index.html';
+    }
+    const safePath = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
+    const fullPath = path.join(DIST_DIR, safePath);
+
+    try {
+      const data = await fs.readFile(fullPath);
+      return new Response(new Uint8Array(data), {
+        status: 200,
+        headers: {
+          'Content-Type': getMimeType(fullPath),
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    } catch {
+      // Fallback to index.html for SPA routes
+      const fallback = path.join(DIST_DIR, 'index.html');
+      try {
+        const html = await fs.readFile(fallback);
+        return new Response(new Uint8Array(html), {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      } catch {
+        return new Response('Not Found', { status: 404 });
+      }
+    }
+  });
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('dialog:openScore', async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '打开吉他谱文件',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: '所有支持的乐谱格式',
+          extensions: ['gp', 'gp3', 'gp4', 'gp5', 'gpx', 'xml', 'musicxml', 'mxl', 'cap', 'tex', 'tg'],
+        },
+        { name: 'Guitar Pro 格式', extensions: ['gp', 'gp3', 'gp4', 'gp5', 'gpx'] },
+        { name: 'MusicXML / alphaTex / Capella', extensions: ['xml', 'musicxml', 'mxl', 'tex', 'cap'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const buf = await fs.readFile(filePath);
+    return {
+      filePath,
+      fileName: path.basename(filePath),
+      data: new Uint8Array(buf),
+    };
+  });
+
+  ipcMain.handle('dialog:openAudio', async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '导入音频进行自动扒谱',
+      properties: ['openFile'],
+      filters: [
+        { name: '音频文件', extensions: ['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'webm'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const buf = await fs.readFile(filePath);
+    return {
+      filePath,
+      fileName: path.basename(filePath),
+      data: new Uint8Array(buf),
+    };
+  });
+
+  ipcMain.handle('file:readPath', async (_event, filePath: string) => {
+    const buf = await fs.readFile(filePath);
+    return {
+      filePath,
+      fileName: path.basename(filePath),
+      data: new Uint8Array(buf),
+    };
+  });
+
+  ipcMain.handle(
+    'file:saveBytes',
+    async (
+      _event,
+      payload: {
+        data: Uint8Array;
+        filePath?: string | null;
+        defaultName?: string;
+        filters?: { name: string; extensions: string[] }[];
+        title?: string;
+      }
+    ) => {
+      if (!mainWindow) return { saved: false };
+      let targetPath = payload.filePath || null;
+      if (!targetPath) {
+        const res = await dialog.showSaveDialog(mainWindow, {
+          title: payload.title || '保存文件',
+          defaultPath: payload.defaultName || 'Untitled.gp',
+          filters: payload.filters || [
+            { name: 'Guitar Pro 7/8 (.gp)', extensions: ['gp'] },
+            { name: 'Guitar Pro 5 (.gp5)', extensions: ['gp5'] },
+          ],
+        });
+        if (res.canceled || !res.filePath) {
+          return { saved: false };
+        }
+        targetPath = res.filePath;
+      }
+      await fs.writeFile(targetPath, Buffer.from(payload.data));
+      return {
+        saved: true,
+        filePath: targetPath,
+        fileName: path.basename(targetPath),
+      };
+    }
+  );
+
+  ipcMain.handle('file:exportPdf', async (_event, defaultName: string) => {
+    if (!mainWindow) return { saved: false };
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: '导出乐谱为高清 PDF',
+      defaultPath: defaultName || 'score.pdf',
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    });
+    if (res.canceled || !res.filePath) return { saved: false };
+
+    const pdfBuffer = await mainWindow.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+      landscape: false,
+      preferCSSPageSize: true,
+    });
+    await fs.writeFile(res.filePath, pdfBuffer);
+    return { saved: true, filePath: res.filePath, fileName: path.basename(res.filePath) };
+  });
+
+  ipcMain.handle('window:setTitle', (_event, title: string) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(title);
+    }
+  });
+
+  ipcMain.handle('app:getVersion', () => app.getVersion());
+}
+
+// Check command line file argument (e.g. double clicking a .gp5 file)
+const cliFile = process.argv.find((arg) =>
+  /\.(gp|gp3|gp4|gp5|gpx|xml|musicxml|tex|cap)$/i.test(arg)
+);
+if (cliFile) {
+  pendingOpenPath = cliFile;
+}
+
+app.whenReady().then(() => {
+  registerAppProtocol();
+  registerIpcHandlers();
+  buildAppMenu();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+// Keep reference used
+void pathToFileURL;

@@ -1,0 +1,1424 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as alphaTab from '@coderline/alphatab';
+import {
+  addTrackToScore,
+  applyChordPreset,
+  clampCursor,
+  computeBarCapacity,
+  CopiedBeatData,
+  createBlankScore,
+  createDemoScore,
+  cycleAccent,
+  cycleBeatDots,
+  cycleBend,
+  cycleBrush,
+  cycleHarmonic,
+  cycleRepeatEnd,
+  cycleSlide,
+  deleteBarAt,
+  deleteBeatAt,
+  deleteNoteAtCursor,
+  EditorCursor,
+  exportScoreToAlphaTex,
+  exportScoreToGp,
+  exportScoreToGp5Bytes,
+  exportScoreToMidi,
+  extractBeatData,
+  getBeatAtCursor,
+  getNoteAtCursor,
+  getTrackStringCount,
+  insertBarAfter,
+  insertBeatAfter,
+  loadScoreFromBytes,
+  moveCursorHorizontal,
+  pasteBeatData,
+  removeTrackFromScore,
+  ScoreMetadataPatch,
+  setBarSection,
+  setBeatDuration,
+  setBeatDynamic,
+  setMasterBarTempo,
+  setMasterBarTimeSignature,
+  setNoteFret,
+  stepBeatDuration,
+  toggleDeadNote,
+  toggleGhostNote,
+  toggleHammerPull,
+  toggleLetRing,
+  togglePalmMute,
+  toggleRepeatStart,
+  toggleRestAtCursor,
+  toggleTie,
+  toggleTriplet,
+  toggleVibrato,
+  updateScoreMetadata,
+  updateTrackProperties,
+} from './score/scoreEngine';
+import { ChordPreset, InstrumentPreset, midiToNoteName } from './music/guitarTheory';
+import { TopTransportBar } from './components/TopTransportBar';
+import { ActiveBeatInspector, EditionPalette } from './components/EditionPalette';
+import { ScoreViewport, ScoreViewportHandle } from './components/ScoreViewport';
+import { FretboardPanel } from './components/FretboardPanel';
+import { TrackMixerPanel, TrackMixState } from './components/TrackMixerPanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { PracticeConfig, PracticeModePanel } from './components/PracticeModePanel';
+import { AudioTranscribeModal } from './components/AudioTranscribeModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
+
+const MAX_UNDO = 40;
+
+function downloadBytesInBrowser(bytes: Uint8Array, fileName: string, mime = 'application/octet-stream'): void {
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const App: React.FC = () => {
+  // Core score & history state
+  const [score, setScore] = useState<alphaTab.model.Score>(() => createDemoScore());
+  const [scoreVersion, setScoreVersion] = useState<number>(1);
+  const [filePath, setFilePath] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string>('Sunset Arpeggio.gp');
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+
+  const undoStackRef = useRef<Uint8Array[]>([]);
+  const redoStackRef = useRef<Uint8Array[]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
+
+  // Cursor & multi-digit fret buffer
+  const [cursor, setCursor] = useState<EditorCursor>({
+    trackIndex: 0,
+    barIndex: 0,
+    voiceIndex: 0,
+    beatIndex: 0,
+    guitarString: 6,
+  });
+  const [pendingDigit, setPendingDigit] = useState<string>('');
+  const digitTimerRef = useRef<number | null>(null);
+  const digitBufferRef = useRef<{ digit: string; cursorKey: string } | null>(null);
+  const clipboardBeatRef = useRef<CopiedBeatData | null>(null);
+
+  // Playback & alphaTab state
+  const viewportRef = useRef<ScoreViewportHandle | null>(null);
+  const [soundFontReady, setSoundFontReady] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [timeInfo, setTimeInfo] = useState({ currentTime: 0, endTime: 0, currentTick: 0, endTick: 0 });
+  const [playedBeat, setPlayedBeat] = useState<alphaTab.model.Beat | null>(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
+  const [metronomeEnabled, setMetronomeEnabled] = useState(false);
+  const [countInEnabled, setCountInEnabled] = useState(false);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+
+  // Track visibility & live mixer state
+  const [visibleTrackIndexes, setVisibleTrackIndexes] = useState<number[]>([0]);
+  const [mixState, setMixState] = useState<Record<number, TrackMixState>>({});
+
+  // Layout & panels
+  const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>('page');
+  const [staveMode, setStaveMode] = useState<'both' | 'tabOnly'>('both');
+  const [zoom, setZoom] = useState<number>(1.0);
+  const [darkPaper, setDarkPaper] = useState<boolean>(false);
+  const [showFretboard, setShowFretboard] = useState<boolean>(true);
+  const [showMixer, setShowMixer] = useState<boolean>(true);
+  const [bottomTab, setBottomTab] = useState<'fretboard' | 'mixer' | 'both'>('fretboard');
+  const [rightDrawer, setRightDrawer] = useState<'none' | 'practice' | 'inspector'>('practice');
+
+  // Modals & toast
+  const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const browserFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Practice mode state
+  const [practice, setPractice] = useState<PracticeConfig>({
+    enabled: false,
+    startBar: 4,
+    endBar: 7,
+    startSpeedPct: 65,
+    targetSpeedPct: 100,
+    stepPct: 5,
+    loopsPerStep: 2,
+    currentSpeedPct: 65,
+    completedLoops: 0,
+    muteActiveTrack: false,
+    focusView: false,
+  });
+  const practiceRef = useRef(practice);
+  practiceRef.current = practice;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Sync window title in Electron
+  useEffect(() => {
+    const label = `${isDirty ? '* ' : ''}${score.title || fileName} — TabForge Studio`;
+    document.title = label;
+    if (window.tabforge) {
+      void window.tabforge.setTitle(label);
+    }
+  }, [score.title, fileName, isDirty]);
+
+  // Apply score mutation with automatic lossless undo snapshot
+  const commitScoreChange = useCallback(
+    (
+      nextScore: alphaTab.model.Score,
+      options?: {
+        nextCursor?: EditorCursor;
+        skipHistory?: boolean;
+        markDirty?: boolean;
+      }
+    ) => {
+      if (!options?.skipHistory) {
+        try {
+          const snap = exportScoreToGp(score);
+          undoStackRef.current.push(snap);
+          if (undoStackRef.current.length > MAX_UNDO) {
+            undoStackRef.current.shift();
+          }
+          redoStackRef.current = [];
+          setHistoryCounts({
+            undo: undoStackRef.current.length,
+            redo: 0,
+          });
+        } catch {
+          // ignore snapshot error
+        }
+      }
+      setScore(nextScore);
+      setScoreVersion((v) => v + 1);
+      if (options?.markDirty !== false) setIsDirty(true);
+      setCursor((prev) => clampCursor(nextScore, options?.nextCursor ?? prev));
+    },
+    [score]
+  );
+
+  const loadNewScoreInstance = useCallback(
+    (newScore: alphaTab.model.Score, name: string, path: string | null) => {
+      viewportRef.current?.stop();
+      undoStackRef.current = [];
+      redoStackRef.current = [];
+      setHistoryCounts({ undo: 0, redo: 0 });
+      setScore(newScore);
+      setScoreVersion((v) => v + 1);
+      setFileName(name);
+      setFilePath(path);
+      setIsDirty(false);
+      setVisibleTrackIndexes([0]);
+      setMixState({});
+      const strCount = getTrackStringCount(newScore, 0);
+      setCursor({
+        trackIndex: 0,
+        barIndex: 0,
+        voiceIndex: 0,
+        beatIndex: 0,
+        guitarString: strCount,
+      });
+      const maxBar = Math.max(0, newScore.masterBars.length - 1);
+      setPractice((p) => ({
+        ...p,
+        startBar: 0,
+        endBar: Math.min(3, maxBar),
+        completedLoops: 0,
+        currentSpeedPct: p.startSpeedPct,
+      }));
+    },
+    []
+  );
+
+  // Undo / Redo handlers
+  const handleUndo = useCallback(() => {
+    const snap = undoStackRef.current.pop();
+    if (!snap) return;
+    try {
+      const curSnap = exportScoreToGp(score);
+      redoStackRef.current.push(curSnap);
+      const restored = loadScoreFromBytes(snap, 'undo.gp');
+      setScore(restored);
+      setScoreVersion((v) => v + 1);
+      setCursor((prev) => clampCursor(restored, prev));
+      setHistoryCounts({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
+    } catch {
+      showToast('撤销还原失败');
+    }
+  }, [score, showToast]);
+
+  const handleRedo = useCallback(() => {
+    const snap = redoStackRef.current.pop();
+    if (!snap) return;
+    try {
+      const curSnap = exportScoreToGp(score);
+      undoStackRef.current.push(curSnap);
+      const restored = loadScoreFromBytes(snap, 'redo.gp');
+      setScore(restored);
+      setScoreVersion((v) => v + 1);
+      setCursor((prev) => clampCursor(restored, prev));
+      setHistoryCounts({ undo: undoStackRef.current.length, redo: redoStackRef.current.length });
+    } catch {
+      showToast('重做还原失败');
+    }
+  }, [score, showToast]);
+
+  // File Operations
+  const handleNewScore = useCallback(() => {
+    const blank = createBlankScore({ title: '未命名吉他谱', tempo: 120, barCount: 4 });
+    loadNewScoreInstance(blank, '未命名吉他谱.gp', null);
+    showToast('已新建空白 4 小节六线谱');
+  }, [loadNewScoreInstance, showToast]);
+
+  const openFromBytes = useCallback(
+    (bytes: Uint8Array, name: string, path: string | null) => {
+      try {
+        const loaded = loadScoreFromBytes(bytes, name);
+        loadNewScoreInstance(loaded, name, path);
+        showToast(`已成功导入「${loaded.title || name}」(${loaded.tracks.length} 轨 · ${loaded.masterBars.length} 小节)`);
+      } catch (err) {
+        showToast(
+          `无法解析文件 ${name}：${err instanceof Error ? err.message : '格式不支持或文件损坏'}`
+        );
+      }
+    },
+    [loadNewScoreInstance, showToast]
+  );
+
+  const handleOpenScore = useCallback(async () => {
+    if (window.tabforge) {
+      const opened = await window.tabforge.openScore();
+      if (opened) {
+        openFromBytes(opened.data, opened.fileName, opened.filePath);
+      }
+    } else {
+      browserFileInputRef.current?.click();
+    }
+  }, [openFromBytes]);
+
+  const handleExport = useCallback(
+    async (format: 'gp' | 'gp5' | 'midi' | 'tex' | 'pdf', directPath?: string | null) => {
+      const baseName = (score.title || fileName.replace(/\.[^.]+$/, '') || 'Untitled').replace(
+        /[\\/:*?"<>|]/g,
+        '_'
+      );
+      try {
+        if (format === 'pdf') {
+          if (window.tabforge) {
+            const res = await window.tabforge.exportPdf(`${baseName}.pdf`);
+            if (res.saved) showToast(`已导出高清乐谱 PDF：${res.fileName}`);
+          } else {
+            window.print();
+          }
+          return;
+        }
+
+        let bytes: Uint8Array;
+        let ext: string;
+        let filterName: string;
+        if (format === 'gp') {
+          bytes = exportScoreToGp(score);
+          ext = 'gp';
+          filterName = 'Guitar Pro 7/8 (.gp)';
+        } else if (format === 'gp5') {
+          bytes = exportScoreToGp5Bytes(score);
+          ext = 'gp5';
+          filterName = 'Guitar Pro 5 (.gp5)';
+        } else if (format === 'midi') {
+          bytes = exportScoreToMidi(score);
+          ext = 'mid';
+          filterName = '标准 MIDI 文件 (.mid)';
+        } else {
+          const text = exportScoreToAlphaTex(score);
+          bytes = new TextEncoder().encode(text);
+          ext = 'tex';
+          filterName = 'alphaTex 文本谱 (.tex)';
+        }
+
+        if (window.tabforge) {
+          const res = await window.tabforge.saveBytes({
+            data: bytes,
+            filePath: directPath ?? null,
+            defaultName: `${baseName}.${ext}`,
+            title: `导出 ${filterName}`,
+            filters: [{ name: filterName, extensions: [ext] }],
+          });
+          if (res.saved) {
+            if (format === 'gp' || format === 'gp5') {
+              setFilePath(res.filePath ?? null);
+              setFileName(res.fileName ?? `${baseName}.${ext}`);
+              setIsDirty(false);
+            }
+            showToast(`已保存：${res.fileName}`);
+          }
+        } else {
+          downloadBytesInBrowser(bytes, `${baseName}.${ext}`);
+          if (format === 'gp' || format === 'gp5') setIsDirty(false);
+          showToast(`已导出：${baseName}.${ext}`);
+        }
+      } catch (err) {
+        showToast(`导出失败：${err instanceof Error ? err.message : '未知错误'}`);
+      }
+    },
+    [score, fileName, showToast]
+  );
+
+  const handleSaveScore = useCallback(async () => {
+    if (filePath && filePath.toLowerCase().endsWith('.gp5')) {
+      await handleExport('gp5', filePath);
+    } else if (filePath && filePath.toLowerCase().endsWith('.gp')) {
+      await handleExport('gp', filePath);
+    } else {
+      await handleExport('gp', null);
+    }
+  }, [filePath, handleExport]);
+
+  // Playback & Practice Controls
+  const applyPlaybackSpeed = useCallback((speed: number) => {
+    const clamped = Math.max(0.25, Math.min(1.5, speed));
+    setPlaybackSpeed(clamped);
+    viewportRef.current?.setPlaybackSpeed(clamped);
+  }, []);
+
+  const handleToggleMetronome = useCallback(() => {
+    setMetronomeEnabled((prev) => {
+      const next = !prev;
+      viewportRef.current?.setMetronomeVolume(next ? 1 : 0);
+      return next;
+    });
+  }, []);
+
+  const handleToggleCountIn = useCallback(() => {
+    setCountInEnabled((prev) => {
+      const next = !prev;
+      viewportRef.current?.setCountInVolume(next ? 1 : 0);
+      return next;
+    });
+  }, []);
+
+  const handleToggleLoop = useCallback(() => {
+    setLoopEnabled((prev) => {
+      const next = !prev;
+      viewportRef.current?.setLooping(next);
+      if (next && rightDrawer === 'practice') {
+        viewportRef.current?.setPlaybackRangeByBars(practiceRef.current.startBar, practiceRef.current.endBar);
+      } else if (!next && !practiceRef.current.enabled) {
+        viewportRef.current?.clearPlaybackRange();
+      }
+      return next;
+    });
+  }, [rightDrawer]);
+
+  const handleChangePracticeConfig = useCallback(
+    (patch: Partial<PracticeConfig>) => {
+      setPractice((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.enabled !== undefined || patch.startBar !== undefined || patch.endBar !== undefined) {
+          if (next.enabled) {
+            setLoopEnabled(true);
+            viewportRef.current?.setLooping(true);
+            viewportRef.current?.setPlaybackRangeByBars(next.startBar, next.endBar);
+          } else if (patch.enabled === false) {
+            viewportRef.current?.clearPlaybackRange();
+          }
+        }
+        if (patch.currentSpeedPct !== undefined) {
+          applyPlaybackSpeed(patch.currentSpeedPct / 100);
+        }
+        if (patch.muteActiveTrack !== undefined) {
+          viewportRef.current?.changeTrackMute(cursor.trackIndex, patch.muteActiveTrack);
+          setMixState((m) => ({
+            ...m,
+            [cursor.trackIndex]: {
+              mute: patch.muteActiveTrack!,
+              solo: m[cursor.trackIndex]?.solo ?? false,
+              volume: m[cursor.trackIndex]?.volume ?? 1,
+            },
+          }));
+        }
+        return next;
+      });
+    },
+    [applyPlaybackSpeed, cursor.trackIndex]
+  );
+
+  const handleStartPractice = useCallback(() => {
+    const p = practiceRef.current;
+    const startSpeed = p.startSpeedPct;
+    setPractice((prev) => ({
+      ...prev,
+      enabled: true,
+      currentSpeedPct: startSpeed,
+      completedLoops: 0,
+    }));
+    setLoopEnabled(true);
+    viewportRef.current?.setLooping(true);
+    viewportRef.current?.setPlaybackRangeByBars(p.startBar, p.endBar);
+    applyPlaybackSpeed(startSpeed / 100);
+    viewportRef.current?.jumpToBar(p.startBar);
+    viewportRef.current?.play();
+    showToast(`练习模式已启动：Bar ${p.startBar + 1}-${p.endBar + 1} · 起始速度 ${startSpeed}%`);
+  }, [applyPlaybackSpeed, showToast]);
+
+  const handlePlaybackLoopWrap = useCallback(() => {
+    const p = practiceRef.current;
+    if (!p.enabled) return;
+    const nextLoops = p.completedLoops + 1;
+    let nextSpeed = p.currentSpeedPct;
+    if (nextLoops % p.loopsPerStep === 0 && p.currentSpeedPct < p.targetSpeedPct) {
+      nextSpeed = Math.min(p.targetSpeedPct, p.currentSpeedPct + p.stepPct);
+      applyPlaybackSpeed(nextSpeed / 100);
+      const effBpm = Math.round(((score.tempo || 120) * nextSpeed) / 100);
+      showToast(`练习提速：${nextSpeed}% (${effBpm} BPM)`);
+    }
+    setPractice((prev) => ({
+      ...prev,
+      completedLoops: nextLoops,
+      currentSpeedPct: nextSpeed,
+    }));
+  }, [applyPlaybackSpeed, score.tempo, showToast]);
+
+  // Multi-digit Guitar Pro fret entry (e.g. pressing 1 then 2 within 350ms enters fret 12)
+  const handleFretDigitInput = useCallback(
+    (digitChar: string) => {
+      const cKey = `${cursor.trackIndex}:${cursor.barIndex}:${cursor.voiceIndex}:${cursor.beatIndex}:${cursor.guitarString}`;
+      const existing = digitBufferRef.current;
+
+      if (digitTimerRef.current) {
+        window.clearTimeout(digitTimerRef.current);
+        digitTimerRef.current = null;
+      }
+
+      let fretNum = Number(digitChar);
+      let isSecondDigit = false;
+
+      if (existing && existing.cursorKey === cKey) {
+        const combined = Number(existing.digit + digitChar);
+        if (combined <= 24) {
+          fretNum = combined;
+          isSecondDigit = true;
+          digitBufferRef.current = null;
+          setPendingDigit('');
+        } else {
+          // Exceeds 24 frets -> start fresh single digit
+          digitBufferRef.current = digitChar === '1' || digitChar === '2' ? { digit: digitChar, cursorKey: cKey } : null;
+          setPendingDigit(digitBufferRef.current ? digitChar : '');
+        }
+      } else if (digitChar === '1' || digitChar === '2') {
+        digitBufferRef.current = { digit: digitChar, cursorKey: cKey };
+        setPendingDigit(digitChar);
+        digitTimerRef.current = window.setTimeout(() => {
+          digitBufferRef.current = null;
+          setPendingDigit('');
+        }, 420);
+      } else {
+        digitBufferRef.current = null;
+        setPendingDigit('');
+      }
+
+      const nextScore = setNoteFret(score, cursor, fretNum);
+      commitScoreChange(nextScore, { skipHistory: isSecondDigit });
+    },
+    [score, cursor, commitScoreChange]
+  );
+
+  // Full Guitar Pro Keyboard Workflow
+  const handleCanvasKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (audioModalOpen || shortcutsOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+
+      const key = e.key;
+      const ctrl = e.ctrlKey || e.metaKey;
+
+      // Clipboard & history
+      if (ctrl && key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (ctrl && key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (ctrl && key.toLowerCase() === 'c') {
+        e.preventDefault();
+        const data = extractBeatData(score, cursor);
+        if (data) {
+          clipboardBeatRef.current = data;
+          showToast('已复制当前拍');
+        }
+        return;
+      }
+      if (ctrl && key.toLowerCase() === 'v') {
+        e.preventDefault();
+        if (clipboardBeatRef.current) {
+          commitScoreChange(pasteBeatData(score, cursor, clipboardBeatRef.current));
+        }
+        return;
+      }
+
+      // Digits 0..9 -> Fret Input
+      if (!ctrl && !e.altKey && /^[0-9]$/.test(key)) {
+        e.preventDefault();
+        handleFretDigitInput(key);
+        return;
+      }
+
+      const strCount = getTrackStringCount(score, cursor.trackIndex);
+
+      switch (key) {
+        case 'ArrowUp':
+          e.preventDefault();
+          digitBufferRef.current = null;
+          setPendingDigit('');
+          setCursor((c) => ({ ...c, guitarString: Math.max(1, c.guitarString - 1) }));
+          return;
+        case 'ArrowDown':
+          e.preventDefault();
+          digitBufferRef.current = null;
+          setPendingDigit('');
+          setCursor((c) => ({ ...c, guitarString: Math.min(strCount, c.guitarString + 1) }));
+          return;
+        case 'ArrowLeft': {
+          e.preventDefault();
+          digitBufferRef.current = null;
+          setPendingDigit('');
+          const res = moveCursorHorizontal(score, cursor, -1, false);
+          setCursor(res.cursor);
+          return;
+        }
+        case 'ArrowRight': {
+          e.preventDefault();
+          digitBufferRef.current = null;
+          setPendingDigit('');
+          const res = moveCursorHorizontal(score, cursor, 1, true);
+          if (res.score !== score) {
+            commitScoreChange(res.score, { nextCursor: res.cursor });
+          } else {
+            setCursor(res.cursor);
+          }
+          return;
+        }
+        case 'Tab': {
+          e.preventDefault();
+          const delta = e.shiftKey ? -1 : 1;
+          const nextBar = Math.max(0, Math.min(score.masterBars.length - 1, cursor.barIndex + delta));
+          setCursor((c) => clampCursor(score, { ...c, barIndex: nextBar, beatIndex: 0 }));
+          return;
+        }
+        case ' ':
+          e.preventDefault();
+          viewportRef.current?.playPause();
+          return;
+        case 'Delete':
+          e.preventDefault();
+          commitScoreChange(deleteNoteAtCursor(score, cursor));
+          return;
+        case 'Backspace': {
+          e.preventDefault();
+          const curNote = getNoteAtCursor(score, cursor);
+          if (curNote) {
+            commitScoreChange(deleteNoteAtCursor(score, cursor));
+          } else {
+            const res = deleteBeatAt(score, cursor);
+            commitScoreChange(res.score, { nextCursor: res.cursor });
+          }
+          return;
+        }
+        case 'Insert': {
+          e.preventDefault();
+          const res = insertBeatAfter(score, cursor);
+          commitScoreChange(res.score, { nextCursor: res.cursor });
+          return;
+        }
+        case '+':
+        case '=':
+          e.preventDefault();
+          commitScoreChange(stepBeatDuration(score, cursor, 'shorter'));
+          return;
+        case '-':
+        case '_':
+          e.preventDefault();
+          commitScoreChange(stepBeatDuration(score, cursor, 'longer'));
+          return;
+        case '.':
+          e.preventDefault();
+          commitScoreChange(cycleBeatDots(score, cursor));
+          return;
+      }
+
+      if (!ctrl && !e.altKey) {
+        const lower = key.toLowerCase();
+        if (lower === 'r') {
+          e.preventDefault();
+          commitScoreChange(toggleRestAtCursor(score, cursor));
+        } else if (lower === 'l') {
+          e.preventDefault();
+          commitScoreChange(toggleTie(score, cursor));
+        } else if (lower === 't') {
+          e.preventDefault();
+          commitScoreChange(toggleTriplet(score, cursor));
+        } else if (lower === 'h') {
+          e.preventDefault();
+          commitScoreChange(toggleHammerPull(score, cursor));
+        } else if (lower === 's') {
+          e.preventDefault();
+          commitScoreChange(cycleSlide(score, cursor));
+        } else if (lower === 'b') {
+          e.preventDefault();
+          commitScoreChange(cycleBend(score, cursor));
+        } else if (lower === 'p') {
+          e.preventDefault();
+          commitScoreChange(togglePalmMute(score, cursor));
+        } else if (lower === 'i') {
+          e.preventDefault();
+          commitScoreChange(toggleLetRing(score, cursor));
+        } else if (lower === 'x') {
+          e.preventDefault();
+          commitScoreChange(toggleDeadNote(score, cursor));
+        } else if (lower === 'g') {
+          e.preventDefault();
+          commitScoreChange(toggleGhostNote(score, cursor));
+        } else if (lower === 'v') {
+          e.preventDefault();
+          commitScoreChange(toggleVibrato(score, cursor));
+        } else if (lower === 'n') {
+          e.preventDefault();
+          commitScoreChange(cycleHarmonic(score, cursor));
+        } else if (lower === 'a') {
+          e.preventDefault();
+          commitScoreChange(cycleBrush(score, cursor));
+        }
+      }
+    },
+    [
+      audioModalOpen,
+      shortcutsOpen,
+      score,
+      cursor,
+      handleUndo,
+      handleRedo,
+      handleFretDigitInput,
+      commitScoreChange,
+      showToast,
+    ]
+  );
+
+  // Global hotkeys (F-keys + Ctrl+O/S/N) + Electron menu actions
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === 'F5') {
+        e.preventDefault();
+        setShowFretboard((v) => !v);
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'));
+      } else if (e.key === 'F7') {
+        e.preventDefault();
+        setShowMixer((v) => !v);
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        handleToggleLoop();
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        handleToggleMetronome();
+      } else if (e.key === 'F10') {
+        e.preventDefault();
+        handleToggleCountIn();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSaveScore();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void handleOpenScore();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleNewScore();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [
+    handleToggleLoop,
+    handleToggleMetronome,
+    handleToggleCountIn,
+    handleSaveScore,
+    handleOpenScore,
+    handleNewScore,
+  ]);
+
+  // Electron native menu & external file open listener
+  useEffect(() => {
+    if (!window.tabforge) return;
+    const unsubMenu = window.tabforge.onMenuAction((action) => {
+      switch (action) {
+        case 'file:new':
+          handleNewScore();
+          break;
+        case 'file:open':
+          void handleOpenScore();
+          break;
+        case 'audio:transcribe':
+          setAudioModalOpen(true);
+          break;
+        case 'file:save':
+          void handleSaveScore();
+          break;
+        case 'file:export-gp':
+          void handleExport('gp');
+          break;
+        case 'file:export-gp5':
+          void handleExport('gp5');
+          break;
+        case 'file:export-midi':
+          void handleExport('midi');
+          break;
+        case 'file:export-tex':
+          void handleExport('tex');
+          break;
+        case 'file:export-pdf':
+          void handleExport('pdf');
+          break;
+        case 'edit:undo':
+          handleUndo();
+          break;
+        case 'edit:redo':
+          handleRedo();
+          break;
+        case 'edit:insert-bar': {
+          const res = insertBarAfter(score, cursor.barIndex);
+          commitScoreChange(res.score, {
+            nextCursor: { ...cursor, barIndex: res.newBarIndex, beatIndex: 0 },
+          });
+          break;
+        }
+        case 'edit:delete-bar': {
+          const res = deleteBarAt(score, cursor.barIndex);
+          commitScoreChange(res.score, {
+            nextCursor: { ...cursor, barIndex: res.nextBarIndex, beatIndex: 0 },
+          });
+          break;
+        }
+        case 'play:toggle':
+          viewportRef.current?.playPause();
+          break;
+        case 'play:stop':
+          viewportRef.current?.stop();
+          break;
+        case 'play:metronome':
+          handleToggleMetronome();
+          break;
+        case 'play:countin':
+          handleToggleCountIn();
+          break;
+        case 'play:loop':
+          handleToggleLoop();
+          break;
+        case 'view:practice':
+          setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'));
+          break;
+        case 'view:inspector':
+          setRightDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'));
+          break;
+        case 'view:fretboard':
+          setShowFretboard((v) => !v);
+          break;
+        case 'view:tracks':
+          setShowMixer((v) => !v);
+          break;
+        case 'view:layout-page':
+          setLayoutMode('page');
+          break;
+        case 'view:layout-horizontal':
+          setLayoutMode('horizontal');
+          break;
+        case 'view:zoom-in':
+          setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))));
+          break;
+        case 'view:zoom-out':
+          setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))));
+          break;
+        case 'view:zoom-reset':
+          setZoom(1.0);
+          break;
+      }
+    });
+
+    const unsubExt = window.tabforge.onExternalOpen(async (extPath) => {
+      try {
+        const res = await window.tabforge!.readPath(extPath);
+        openFromBytes(res.data, res.fileName, res.filePath);
+      } catch {
+        showToast('无法打开外部文件');
+      }
+    });
+
+    return () => {
+      unsubMenu();
+      unsubExt();
+    };
+  }, [
+    score,
+    cursor,
+    handleNewScore,
+    handleOpenScore,
+    handleSaveScore,
+    handleExport,
+    handleUndo,
+    handleRedo,
+    commitScoreChange,
+    handleToggleMetronome,
+    handleToggleCountIn,
+    handleToggleLoop,
+    openFromBytes,
+    showToast,
+  ]);
+
+  // Derived active beat & inspector metadata
+  const currentBeat = useMemo(() => getBeatAtCursor(score, cursor), [score, cursor]);
+  const currentNote = useMemo(() => getNoteAtCursor(score, cursor), [score, cursor]);
+  const currentTrack = score.tracks[cursor.trackIndex] ?? score.tracks[0];
+  const currentStaff = currentTrack?.staves[0];
+  const currentMasterBar = score.masterBars[cursor.barIndex] ?? score.masterBars[0];
+  const barCapacity = useMemo(
+    () => computeBarCapacity(score, cursor.trackIndex, cursor.barIndex, cursor.voiceIndex),
+    [score, cursor.trackIndex, cursor.barIndex, cursor.voiceIndex]
+  );
+
+  const activeInspector: ActiveBeatInspector = useMemo(
+    () => ({
+      duration: currentBeat?.duration ?? alphaTab.model.Duration.Quarter,
+      dots: currentBeat?.dots ?? 0,
+      isTriplet: currentBeat?.tupletNumerator === 3 && currentBeat?.tupletDenominator === 2,
+      isRest: currentBeat?.isRest ?? true,
+      isTie: Boolean(currentNote?.isTieDestination),
+      isDead: Boolean(currentNote?.isDead),
+      isGhost: Boolean(currentNote?.isGhost),
+      isHammerPull: Boolean(currentNote?.isHammerPullOrigin),
+      slideOut: currentNote?.slideOutType ?? alphaTab.model.SlideOutType.None,
+      hasBend: Boolean(currentNote?.hasBend),
+      isPalmMute: Boolean(currentBeat?.notes.some((n) => n.isPalmMute)),
+      isLetRing: Boolean(currentBeat?.notes.some((n) => n.isLetRing)),
+      vibrato: currentNote?.vibrato ?? alphaTab.model.VibratoType.None,
+      harmonic: currentNote?.harmonicType ?? alphaTab.model.HarmonicType.None,
+      accent: currentNote?.accentuated ?? alphaTab.model.AccentuationType.None,
+      brush: currentBeat?.brushType ?? alphaTab.model.BrushType.None,
+      dynamic: currentBeat?.dynamics ?? alphaTab.model.DynamicValue.F,
+      isRepeatStart: Boolean(currentMasterBar?.isRepeatStart),
+      repeatCount: currentMasterBar?.repeatCount ?? 0,
+      timeSigNum: currentMasterBar?.timeSignatureNumerator ?? 4,
+      timeSigDen: currentMasterBar?.timeSignatureDenominator ?? 4,
+      sectionText: currentMasterBar?.section?.text ?? '',
+    }),
+    [currentBeat, currentNote, currentMasterBar]
+  );
+
+  // Track selection & mixer callbacks
+  const handleSelectTrack = useCallback(
+    (trackIndex: number) => {
+      setVisibleTrackIndexes((prev) => (prev.includes(trackIndex) ? prev : [trackIndex]));
+      const strCount = getTrackStringCount(score, trackIndex);
+      setCursor((c) =>
+        clampCursor(score, {
+          ...c,
+          trackIndex,
+          guitarString: Math.min(strCount, c.guitarString),
+        })
+      );
+    },
+    [score]
+  );
+
+  const handleToggleTrackVisible = useCallback((trackIndex: number) => {
+    setVisibleTrackIndexes((prev) => {
+      if (prev.includes(trackIndex)) {
+        if (prev.length === 1) return prev; // Keep at least one track visible
+        return prev.filter((i) => i !== trackIndex);
+      }
+      return [...prev, trackIndex].sort((a, b) => a - b);
+    });
+  }, []);
+
+  const handleToggleMute = useCallback((trackIndex: number) => {
+    setMixState((prev) => {
+      const cur = prev[trackIndex] ?? { mute: false, solo: false, volume: 1 };
+      const nextMute = !cur.mute;
+      viewportRef.current?.changeTrackMute(trackIndex, nextMute);
+      return { ...prev, [trackIndex]: { ...cur, mute: nextMute } };
+    });
+  }, []);
+
+  const handleToggleSolo = useCallback((trackIndex: number) => {
+    setMixState((prev) => {
+      const cur = prev[trackIndex] ?? { mute: false, solo: false, volume: 1 };
+      const nextSolo = !cur.solo;
+      viewportRef.current?.changeTrackSolo(trackIndex, nextSolo);
+      return { ...prev, [trackIndex]: { ...cur, solo: nextSolo } };
+    });
+  }, []);
+
+  const handleChangeVolume = useCallback((trackIndex: number, volume: number) => {
+    setMixState((prev) => {
+      const cur = prev[trackIndex] ?? { mute: false, solo: false, volume: 1 };
+      viewportRef.current?.changeTrackVolume(trackIndex, volume);
+      return { ...prev, [trackIndex]: { ...cur, volume } };
+    });
+  }, []);
+
+  const handleAddTrack = useCallback(
+    (preset: InstrumentPreset) => {
+      const res = addTrackToScore(score, preset);
+      commitScoreChange(res.score, {
+        nextCursor: {
+          trackIndex: res.trackIndex,
+          barIndex: cursor.barIndex,
+          voiceIndex: 0,
+          beatIndex: 0,
+          guitarString: 1,
+        },
+      });
+      setVisibleTrackIndexes((prev) => [...prev, res.trackIndex]);
+      showToast(`已添加音轨：${preset.name.split(' (')[0]}`);
+    },
+    [score, cursor.barIndex, commitScoreChange, showToast]
+  );
+
+  const handleRemoveTrack = useCallback(
+    (trackIndex: number) => {
+      if (score.tracks.length <= 1) return;
+      const next = removeTrackFromScore(score, trackIndex);
+      commitScoreChange(next, {
+        nextCursor: { ...cursor, trackIndex: Math.max(0, trackIndex - 1) },
+      });
+      setVisibleTrackIndexes([0]);
+      showToast('已删除音轨');
+    },
+    [score, cursor, commitScoreChange, showToast]
+  );
+
+  const displayBarNumber =
+    isPlaying && playedBeat ? playedBeat.voice.bar.index + 1 : cursor.barIndex + 1;
+  const activeBottomDockVisible = showFretboard || showMixer;
+
+  return (
+    <div className="app-shell">
+      {/* Hidden browser file fallback */}
+      <input
+        ref={browserFileInputRef}
+        type="file"
+        accept=".gp,.gp3,.gp4,.gp5,.gpx,.xml,.musicxml,.mxl,.cap,.tex"
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            openFromBytes(bytes, f.name, null);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Top Transport & Action Bar */}
+      <TopTransportBar
+        title={score.title || fileName}
+        isDirty={isDirty}
+        canUndo={historyCounts.undo > 0}
+        canRedo={historyCounts.redo > 0}
+        isPlaying={isPlaying}
+        soundFontReady={soundFontReady}
+        currentBar={displayBarNumber}
+        totalBars={score.masterBars.length}
+        timeSignature={`${activeInspector.timeSigNum}/${activeInspector.timeSigDen}`}
+        currentTimeMs={timeInfo.currentTime}
+        endTimeMs={timeInfo.endTime}
+        bpm={Math.round(score.tempo || 120)}
+        playbackSpeed={playbackSpeed}
+        metronomeEnabled={metronomeEnabled}
+        countInEnabled={countInEnabled}
+        loopEnabled={loopEnabled}
+        practiceModeOpen={rightDrawer === 'practice'}
+        layoutMode={layoutMode}
+        staveMode={staveMode}
+        zoom={zoom}
+        darkPaper={darkPaper}
+        showFretboard={showFretboard}
+        showMixer={showMixer}
+        showInspector={rightDrawer === 'inspector'}
+        onNewScore={handleNewScore}
+        onOpenScore={() => void handleOpenScore()}
+        onSaveScore={() => void handleSaveScore()}
+        onExport={(fmt) => void handleExport(fmt)}
+        onOpenAudioTranscribe={() => setAudioModalOpen(true)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onTogglePlay={() => viewportRef.current?.playPause()}
+        onStop={() => viewportRef.current?.stop()}
+        onPrevBar={() => {
+          const prev = Math.max(0, cursor.barIndex - 1);
+          setCursor((c) => clampCursor(score, { ...c, barIndex: prev, beatIndex: 0 }));
+          if (isPlaying) viewportRef.current?.jumpToBar(prev);
+        }}
+        onNextBar={() => {
+          const next = Math.min(score.masterBars.length - 1, cursor.barIndex + 1);
+          setCursor((c) => clampCursor(score, { ...c, barIndex: next, beatIndex: 0 }));
+          if (isPlaying) viewportRef.current?.jumpToBar(next);
+        }}
+        onChangeBpm={(bpm) => commitScoreChange(setMasterBarTempo(score, 0, bpm))}
+        onChangeSpeed={(spd) => {
+          applyPlaybackSpeed(spd);
+          setPractice((p) => ({ ...p, currentSpeedPct: Math.round(spd * 100) }));
+        }}
+        onToggleMetronome={handleToggleMetronome}
+        onToggleCountIn={handleToggleCountIn}
+        onToggleLoop={handleToggleLoop}
+        onTogglePracticeMode={() =>
+          setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'))
+        }
+        onChangeLayoutMode={setLayoutMode}
+        onToggleStaveMode={() => setStaveMode((m) => (m === 'both' ? 'tabOnly' : 'both'))}
+        onChangeZoom={setZoom}
+        onToggleDarkPaper={() => setDarkPaper((d) => !d)}
+        onToggleFretboard={() => setShowFretboard((v) => !v)}
+        onToggleMixer={() => setShowMixer((v) => !v)}
+        onToggleInspector={() =>
+          setRightDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'))
+        }
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      {/* Main 3-Column Workstation Body */}
+      <div className="workspace-body">
+        {/* Left: Guitar Pro Edition Palette (auto-hidden in Practice Focus View) */}
+        {!practice.focusView && (
+          <EditionPalette
+            active={activeInspector}
+            onSetDuration={(d) => {
+              commitScoreChange(setBeatDuration(score, cursor, d));
+              viewportRef.current?.focusCanvas();
+            }}
+            onCycleDots={() => commitScoreChange(cycleBeatDots(score, cursor))}
+            onToggleTriplet={() => commitScoreChange(toggleTriplet(score, cursor))}
+            onToggleRest={() => commitScoreChange(toggleRestAtCursor(score, cursor))}
+            onToggleTie={() => commitScoreChange(toggleTie(score, cursor))}
+            onToggleHammerPull={() => commitScoreChange(toggleHammerPull(score, cursor))}
+            onCycleSlide={() => commitScoreChange(cycleSlide(score, cursor))}
+            onCycleBend={() => commitScoreChange(cycleBend(score, cursor))}
+            onTogglePalmMute={() => commitScoreChange(togglePalmMute(score, cursor))}
+            onToggleLetRing={() => commitScoreChange(toggleLetRing(score, cursor))}
+            onToggleDeadNote={() => commitScoreChange(toggleDeadNote(score, cursor))}
+            onToggleGhostNote={() => commitScoreChange(toggleGhostNote(score, cursor))}
+            onToggleVibrato={() => commitScoreChange(toggleVibrato(score, cursor))}
+            onCycleHarmonic={() => commitScoreChange(cycleHarmonic(score, cursor))}
+            onCycleAccent={() => commitScoreChange(cycleAccent(score, cursor))}
+            onCycleBrush={() => commitScoreChange(cycleBrush(score, cursor))}
+            onSetDynamic={(d) => commitScoreChange(setBeatDynamic(score, cursor, d))}
+            onApplyChord={(ch: ChordPreset) => commitScoreChange(applyChordPreset(score, cursor, ch))}
+            onInsertBeat={() => {
+              const res = insertBeatAfter(score, cursor);
+              commitScoreChange(res.score, { nextCursor: res.cursor });
+            }}
+            onDeleteBeat={() => {
+              const res = deleteBeatAt(score, cursor);
+              commitScoreChange(res.score, { nextCursor: res.cursor });
+            }}
+            onInsertBar={() => {
+              const res = insertBarAfter(score, cursor.barIndex);
+              commitScoreChange(res.score, {
+                nextCursor: { ...cursor, barIndex: res.newBarIndex, beatIndex: 0 },
+              });
+            }}
+            onDeleteBar={() => {
+              const res = deleteBarAt(score, cursor.barIndex);
+              commitScoreChange(res.score, {
+                nextCursor: { ...cursor, barIndex: res.nextBarIndex, beatIndex: 0 },
+              });
+            }}
+            onToggleRepeatStart={() =>
+              commitScoreChange(toggleRepeatStart(score, cursor.barIndex))
+            }
+            onCycleRepeatEnd={() =>
+              commitScoreChange(cycleRepeatEnd(score, cursor.barIndex))
+            }
+            onSetTimeSig={(n, d) =>
+              commitScoreChange(setMasterBarTimeSignature(score, cursor.barIndex, n, d))
+            }
+            onSetSection={(text) =>
+              commitScoreChange(setBarSection(score, cursor.barIndex, text))
+            }
+          />
+        )}
+
+        {/* Center: Score Canvas + Bottom Dock */}
+        <main className="center-column">
+          <ScoreViewport
+            score={score}
+            scoreVersion={scoreVersion}
+            visibleTrackIndexes={visibleTrackIndexes}
+            cursor={cursor}
+            pendingDigit={pendingDigit}
+            layoutMode={layoutMode}
+            staveMode={staveMode}
+            zoom={zoom}
+            darkPaper={darkPaper}
+            loopBars={
+              practice.enabled || (loopEnabled && rightDrawer === 'practice')
+                ? { start: practice.startBar, end: practice.endBar }
+                : null
+            }
+            onApiReady={(handle) => {
+              viewportRef.current = handle;
+            }}
+            onSoundFontReady={() => setSoundFontReady(true)}
+            onPlayerStateChanged={setIsPlaying}
+            onPlayerPositionChanged={setTimeInfo}
+            onPlayedBeatChanged={setPlayedBeat}
+            onPlaybackLoopWrap={handlePlaybackLoopWrap}
+            onCursorSelect={(nextCursor) => setCursor(clampCursor(score, nextCursor))}
+            onDropFile={async (file) => {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              openFromBytes(bytes, file.name, null);
+            }}
+            onKeyCommand={handleCanvasKeyDown}
+          />
+
+          {/* Bottom Dock: Fretboard & Multi-Track Global Mixer */}
+          {activeBottomDockVisible && (
+            <section className="bottom-dock" aria-label="指板与多音轨工作台">
+              <div className="dock-header">
+                <div className="dock-tabs">
+                  {showFretboard && showMixer && (
+                    <button
+                      className={`dock-tab ${bottomTab === 'both' ? 'active' : ''}`}
+                      onClick={() => setBottomTab('both')}
+                    >
+                      指板 + 音轨双显
+                    </button>
+                  )}
+                  {showFretboard && (
+                    <button
+                      className={`dock-tab ${bottomTab === 'fretboard' || !showMixer ? 'active' : ''}`}
+                      onClick={() => setBottomTab('fretboard')}
+                    >
+                      交互式指板 (F5)
+                    </button>
+                  )}
+                  {showMixer && (
+                    <button
+                      className={`dock-tab ${bottomTab === 'mixer' || !showFretboard ? 'active' : ''}`}
+                      onClick={() => setBottomTab('mixer')}
+                    >
+                      多音轨混音台 & 小节总览 (F7)
+                    </button>
+                  )}
+                </div>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  当前编辑轨：{currentTrack?.name || 'Track 1'}
+                </span>
+              </div>
+
+              {showFretboard && (bottomTab === 'both' || bottomTab === 'fretboard' || !showMixer) && (
+                <FretboardPanel
+                  tuning={currentStaff?.tuning ?? [64, 59, 55, 50, 45, 40]}
+                  capo={currentStaff?.capo ?? 0}
+                  isPercussion={Boolean(currentStaff?.isPercussion)}
+                  activeBeat={isPlaying && playedBeat ? playedBeat : currentBeat}
+                  cursorGuitarString={cursor.guitarString}
+                  isPlaying={isPlaying}
+                  onSelectFret={(gStr, fret) => {
+                    const targetCursor = { ...cursor, guitarString: gStr };
+                    setCursor(targetCursor);
+                    commitScoreChange(setNoteFret(score, targetCursor, fret), {
+                      nextCursor: targetCursor,
+                    });
+                    viewportRef.current?.focusCanvas();
+                  }}
+                />
+              )}
+
+              {showMixer && (bottomTab === 'both' || bottomTab === 'mixer' || !showFretboard) && (
+                <TrackMixerPanel
+                  score={score}
+                  activeTrackIndex={cursor.trackIndex}
+                  visibleTrackIndexes={visibleTrackIndexes}
+                  activeBarIndex={displayBarNumber - 1}
+                  loopRange={
+                    practice.enabled || loopEnabled
+                      ? { start: practice.startBar, end: practice.endBar }
+                      : null
+                  }
+                  mixState={mixState}
+                  onSelectTrack={handleSelectTrack}
+                  onToggleTrackVisible={handleToggleTrackVisible}
+                  onJumpToTrackBar={(tIdx, bIdx) => {
+                    if (!visibleTrackIndexes.includes(tIdx)) {
+                      setVisibleTrackIndexes([tIdx]);
+                    }
+                    const nextC = clampCursor(score, {
+                      ...cursor,
+                      trackIndex: tIdx,
+                      barIndex: bIdx,
+                      beatIndex: 0,
+                    });
+                    setCursor(nextC);
+                    if (isPlaying) viewportRef.current?.jumpToBar(bIdx);
+                    viewportRef.current?.focusCanvas();
+                  }}
+                  onToggleMute={handleToggleMute}
+                  onToggleSolo={handleToggleSolo}
+                  onChangeVolume={handleChangeVolume}
+                  onAddTrack={handleAddTrack}
+                  onRemoveTrack={handleRemoveTrack}
+                />
+              )}
+            </section>
+          )}
+        </main>
+
+        {/* Right Drawer: Practice Mode OR Song/Track Inspector */}
+        {rightDrawer !== 'none' && (
+          <aside className="right-drawer">
+            <div className="drawer-tabs">
+              <button
+                className={`drawer-tab ${rightDrawer === 'practice' ? 'active' : ''}`}
+                onClick={() => setRightDrawer('practice')}
+              >
+                练习模式 (F6)
+              </button>
+              <button
+                className={`drawer-tab ${rightDrawer === 'inspector' ? 'active' : ''}`}
+                onClick={() => setRightDrawer('inspector')}
+              >
+                曲谱 / 音轨检视
+              </button>
+            </div>
+
+            {rightDrawer === 'practice' ? (
+              <PracticeModePanel
+                totalBars={score.masterBars.length}
+                baseBpm={score.tempo || 120}
+                currentBarIndex={cursor.barIndex}
+                isPlaying={isPlaying}
+                metronomeEnabled={metronomeEnabled}
+                countInEnabled={countInEnabled}
+                activeTrackName={currentTrack?.name || 'Track 1'}
+                playedBeat={isPlaying ? playedBeat : currentBeat}
+                config={practice}
+                onChangeConfig={handleChangePracticeConfig}
+                onStartPractice={handleStartPractice}
+                onResetTrainer={() => {
+                  setPractice((p) => ({
+                    ...p,
+                    currentSpeedPct: p.startSpeedPct,
+                    completedLoops: 0,
+                  }));
+                  applyPlaybackSpeed(practice.startSpeedPct / 100);
+                }}
+                onToggleMetronome={handleToggleMetronome}
+                onToggleCountIn={handleToggleCountIn}
+                onUseCurrentBarAsStart={() =>
+                  handleChangePracticeConfig({
+                    startBar: cursor.barIndex,
+                    endBar: Math.max(cursor.barIndex, practice.endBar),
+                  })
+                }
+                onUseCurrentBarAsEnd={() =>
+                  handleChangePracticeConfig({
+                    endBar: cursor.barIndex,
+                    startBar: Math.min(practice.startBar, cursor.barIndex),
+                  })
+                }
+              />
+            ) : (
+              <InspectorPanel
+                score={score}
+                activeTrackIndex={cursor.trackIndex}
+                activeBarIndex={cursor.barIndex}
+                onUpdateMetadata={(patch: ScoreMetadataPatch) =>
+                  commitScoreChange(updateScoreMetadata(score, patch))
+                }
+                onUpdateTrack={(patch) =>
+                  commitScoreChange(updateTrackProperties(score, cursor.trackIndex, patch))
+                }
+                onSetSection={(text) =>
+                  commitScoreChange(setBarSection(score, cursor.barIndex, text))
+                }
+              />
+            )}
+          </aside>
+        )}
+      </div>
+
+      {/* Bottom Status Bar */}
+      <footer className="status-bar">
+        <div className="status-group tabular-nums">
+          <span>
+            音轨 {cursor.trackIndex + 1} · 第 {cursor.barIndex + 1} 小节 · 第 {cursor.beatIndex + 1} 拍 · 第{' '}
+            {cursor.guitarString} 弦
+          </span>
+          <span>
+            {currentNote
+              ? `音符：${currentNote.fret} 品 (${midiToNoteName(currentNote.realValue)})`
+              : currentBeat?.isRest
+                ? '当前：休止符'
+                : '当前弦空'}
+          </span>
+          <span
+            className={`status-pill ${
+              barCapacity.status === 'exact'
+                ? 'ok'
+                : barCapacity.status === 'under'
+                  ? 'warn'
+                  : 'error'
+            }`}
+            title="当前小节实际时值 / 拍号规定时值（以四分音符为 1 拍）"
+          >
+            小节拍数 {barCapacity.filledQuarters}/{barCapacity.expectedQuarters}{' '}
+            {barCapacity.status === 'exact'
+              ? '完整'
+              : barCapacity.status === 'under'
+                ? '不足'
+                : '超拍'}
+          </span>
+        </div>
+
+        <div className="status-group">
+          <span>{fileName}{isDirty ? ' · 未保存' : ''}</span>
+          <span style={{ color: soundFontReady ? '#22c55e' : '#f5b427' }}>
+            ● {soundFontReady ? 'SoundFont 音源就绪' : '正在加载 SoundFont...'}
+          </span>
+        </div>
+      </footer>
+
+      {/* Audio-to-Tab Modal */}
+      {audioModalOpen && (
+        <AudioTranscribeModal
+          defaultBpm={score.tempo || 120}
+          onClose={() => setAudioModalOpen(false)}
+          onApplyAsNewScore={(newScore, name) => {
+            loadNewScoreInstance(newScore, `${name}.gp`, null);
+            setIsDirty(true);
+            showToast(`音频扒谱已生成「${name}」，可立即播放与微调！`);
+          }}
+        />
+      )}
+
+      {/* Shortcuts Help Modal */}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+
+      {/* Non-intrusive Toast */}
+      {toast && <div className="toast-banner">{toast}</div>}
+    </div>
+  );
+};

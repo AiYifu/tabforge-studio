@@ -947,7 +947,7 @@ export const App: React.FC = () => {
   const handleToggleMetronome = useCallback(() => {
     setMetronomeEnabled((prev) => {
       const next = !prev;
-      viewportRef.current?.setMetronomeVolume(next ? 1 : 0);
+      viewportRef.current?.setMetronomeVolume(next ? 1.5 : 0);
       return next;
     });
   }, []);
@@ -955,7 +955,7 @@ export const App: React.FC = () => {
   const handleToggleCountIn = useCallback(() => {
     setCountInEnabled((prev) => {
       const next = !prev;
-      viewportRef.current?.setCountInVolume(next ? 1 : 0);
+      viewportRef.current?.setCountInVolume(next ? 1.5 : 0);
       return next;
     });
   }, []);
@@ -1809,6 +1809,7 @@ export const App: React.FC = () => {
         bpm={Math.round(score.tempo || 120)}
         playbackSpeed={playbackSpeed}
         metronomeEnabled={metronomeEnabled}
+        countInEnabled={countInEnabled}
         loopEnabled={loopEnabled}
         zoom={zoom}
         fontScale={fontScale}
@@ -1840,6 +1841,7 @@ export const App: React.FC = () => {
           setPractice((p) => ({ ...p, currentSpeedPct: Math.round(spd * 100) }));
         }}
         onToggleMetronome={handleToggleMetronome}
+        onToggleCountIn={handleToggleCountIn}
         onToggleLoop={handleToggleLoop}
         onChangeZoom={(d) => {
           setZoom((prev) =>
@@ -2111,8 +2113,8 @@ export const App: React.FC = () => {
               viewportRef.current = handle;
               // Apply restored playback preferences immediately to the alphaTab synth engine
               handle.setPlaybackSpeed(playbackSpeed);
-              handle.setMetronomeVolume(metronomeEnabled ? 1 : 0);
-              handle.setCountInVolume(countInEnabled ? 1 : 0);
+              handle.setMetronomeVolume(metronomeEnabled ? 1.5 : 0);
+              handle.setCountInVolume(countInEnabled ? 1.5 : 0);
               handle.setLooping(loopEnabled);
               // If user previously imported a custom .sf2/.sf3 file, auto-reload it from disk
               if (soundFontPreset === 'custom' && customSoundFontPath && window.tabforge?.readPath) {

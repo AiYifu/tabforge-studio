@@ -17,8 +17,8 @@ import {
   SkipBack,
   SkipForward,
   Square,
+  Timer,
   Undo2,
-  Volume2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,6 +36,7 @@ export interface TopTransportBarProps {
   bpm: number;
   playbackSpeed: number;
   metronomeEnabled: boolean;
+  countInEnabled: boolean;
   loopEnabled: boolean;
   zoom: number;
   fontScale: number;
@@ -56,6 +57,7 @@ export interface TopTransportBarProps {
   onChangeBpm: (bpm: number) => void;
   onChangeSpeed: (speed: number) => void;
   onToggleMetronome: () => void;
+  onToggleCountIn: () => void;
   onToggleLoop: () => void;
   onChangeZoom: (deltaOrReset: number | 'reset') => void;
   onChangeFontScale: (deltaOrReset: number | 'reset') => void;
@@ -308,12 +310,28 @@ export const TopTransportBar: React.FC<TopTransportBarProps> = (props) => {
           </select>
         </div>
 
+        {/* Prominent Metronome Click & Count-In Toggles */}
         <button
-          className={`tb-btn icon-only ${props.metronomeEnabled ? 'active' : ''}`}
-          title="节拍器 (F9)"
+          className={`tb-btn ${props.metronomeEnabled ? 'active' : ''}`}
+          style={{ padding: '0 8px', fontWeight: 700, fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
+          title="节拍器开关 Metronome Click (F9)"
           onClick={props.onToggleMetronome}
         >
-          <Volume2 size={14} />
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4.2 14L7 2.5H9L11.8 14H4.2Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M8 11.5L12.5 4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            <circle cx="11.4" cy="6" r="1.4" fill="currentColor" />
+          </svg>
+          <span>Click</span>
+        </button>
+        <button
+          className={`tb-btn ${props.countInEnabled ? 'active' : ''}`}
+          style={{ padding: '0 6px', fontSize: 11, fontFamily: 'var(--font-mono)', fontWeight: 600 }}
+          title="预备拍倒数 Count-In 1-2-3-4 (F10)"
+          onClick={props.onToggleCountIn}
+        >
+          <Timer size={12} />
+          <span>1234</span>
         </button>
         <button
           className={`tb-btn icon-only ${props.loopEnabled ? 'active' : ''}`}

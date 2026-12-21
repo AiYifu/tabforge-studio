@@ -171,6 +171,13 @@ function createWindow(): void {
     return { action: 'deny' };
   });
 
+  // Prevent Electron from ever navigating away when a user drops a file anywhere on the window
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith(`${APP_SCHEME}://`) && !url.startsWith('http://localhost:')) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.webContents.on('did-finish-load', () => {
     if (pendingOpenPath && mainWindow) {
       mainWindow.webContents.send('file:open-external', pendingOpenPath);

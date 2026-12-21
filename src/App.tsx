@@ -147,8 +147,11 @@ export const App: React.FC = () => {
   const [melodyTrackOverride, setMelodyTrackOverride] = useState<number | 'auto'>('auto');
   const [scaleOverlay, setScaleOverlay] = useState<FretboardScaleOverlay | null>(null);
 
-  // Modals & toast
+  // Modals, drag-and-drop & toast
   const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [droppedAudio, setDroppedAudio] = useState<{ name: string; buffer: ArrayBuffer } | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragCounterRef = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -781,6 +784,67 @@ export const App: React.FC = () => {
     ]
   );
 
+  const handleDroppedFile = useCallback(
+    async (file: File) => {
+      const lower = file.name.toLowerCase();
+      const isAudio = /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i.test(lower);
+      if (isAudio) {
+        const buffer = await file.arrayBuffer();
+        setDroppedAudio({ name: file.name, buffer });
+        setAudioModalOpen(true);
+        showToast(`已载入音频「${file.name}」，可点击「开始自动扒谱」`);
+        return;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const resolvedPath = window.tabforge?.getPathForFile?.(file) || null;
+      openFromBytes(bytes, file.name, resolvedPath || null);
+    },
+    [openFromBytes, showToast]
+  );
+
+  // Whole-window Drag & Drop listener (works anywhere in the window, flicker-free)
+  useEffect(() => {
+    const onDragEnter = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      dragCounterRef.current += 1;
+      setIsDraggingFile(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+      if (dragCounterRef.current === 0) {
+        setIsDraggingFile(false);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounterRef.current = 0;
+      setIsDraggingFile(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        void handleDroppedFile(file);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleDroppedFile]);
+
   // Global hotkeys (F-keys + Ctrl+O/S/N) + Electron menu actions
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -1287,10 +1351,6 @@ export const App: React.FC = () => {
             onPlayedBeatChanged={setPlayedBeat}
             onPlaybackLoopWrap={handlePlaybackLoopWrap}
             onCursorSelect={(nextCursor) => setCursor(clampCursor(score, nextCursor))}
-            onDropFile={async (file) => {
-              const bytes = new Uint8Array(await file.arrayBuffer());
-              openFromBytes(bytes, file.name, null);
-            }}
             onKeyCommand={handleCanvasKeyDown}
           />
 
@@ -1543,16 +1603,31 @@ export const App: React.FC = () => {
       {audioModalOpen && (
         <AudioTranscribeModal
           defaultBpm={score.tempo || 120}
-          onClose={() => setAudioModalOpen(false)}
+          initialAudio={droppedAudio}
+          onClose={() => {
+            setAudioModalOpen(false);
+            setDroppedAudio(null);
+          }}
           onApplyAsNewScore={(newScore, name) => {
             const analysis = loadNewScoreInstance(newScore, `${name}.gp`, null);
             setRightDrawer('harmony');
             setIsDirty(true);
+            setDroppedAudio(null);
             showToast(
               `音频扒谱已生成「${name}」｜自动分析：${analysis.key.labelZh}`
             );
           }}
         />
+      )}
+
+      {/* Whole-Window Drag & Drop Overlay */}
+      {isDraggingFile && (
+        <div className="window-drop-overlay">
+          <div>松开鼠标以导入文件</div>
+          <div className="window-drop-sub">
+            支持吉他谱 (.gp / .gp3 / .gp4 / .gp5 / .gpx / .xml / .tex) 或音频自动扒谱 (.wav / .mp3 / .flac / .m4a)
+          </div>
+        </div>
       )}
 
       {/* Shortcuts Help Modal */}

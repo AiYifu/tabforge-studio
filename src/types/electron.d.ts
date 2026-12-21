@@ -26,6 +26,7 @@ export interface TabForgeDesktopAPI {
   exportPdf: (defaultName: string) => Promise<SaveFileResult>;
   setTitle: (title: string) => Promise<void>;
   getVersion: () => Promise<string>;
+  getPathForFile?: (file: File) => string;
   onMenuAction: (cb: (action: string) => void) => () => void;
   onExternalOpen: (cb: (filePath: string) => void) => () => void;
 }

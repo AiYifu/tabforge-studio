@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 export interface OpenedFileResult {
   filePath: string;
@@ -31,6 +31,13 @@ const electronApi = {
     ipcRenderer.invoke('file:exportPdf', defaultName),
   setTitle: (title: string): Promise<void> => ipcRenderer.invoke('window:setTitle', title),
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
   onMenuAction: (cb: (action: string) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, action: string) => cb(action);
     ipcRenderer.on('menu:action', listener);

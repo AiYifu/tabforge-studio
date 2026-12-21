@@ -47,7 +47,6 @@ export interface ScoreViewportProps {
   onPlayedBeatChanged: (beat: alphaTab.model.Beat | null) => void;
   onPlaybackLoopWrap: () => void;
   onCursorSelect: (cursor: EditorCursor) => void;
-  onDropFile: (file: File) => void;
   onKeyCommand: (e: React.KeyboardEvent<HTMLDivElement>) => void;
 }
 
@@ -73,7 +72,6 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
   const cursorRef = useRef<EditorCursor>(props.cursor);
 
   const [caretRect, setCaretRect] = useState<CaretRect | null>(null);
-  const [dragOver, setDragOver] = useState(false);
 
   loopBarsRef.current = props.loopBars;
   scoreRef.current = props.score;
@@ -457,20 +455,9 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
   return (
     <div
       ref={scrollHostRef}
-      className={`score-scroll-host ${dragOver ? 'drag-over' : ''}`}
+      className="score-scroll-host"
       tabIndex={0}
       onKeyDown={props.onKeyCommand}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragOver(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) props.onDropFile(file);
-      }}
     >
       <div
         ref={paperRef}

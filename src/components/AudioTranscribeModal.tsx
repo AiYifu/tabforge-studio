@@ -21,12 +21,14 @@ import * as alphaTab from '@coderline/alphatab';
 
 export interface AudioTranscribeModalProps {
   defaultBpm: number;
+  initialAudio?: { name: string; buffer: ArrayBuffer } | null;
   onClose: () => void;
   onApplyAsNewScore: (score: alphaTab.model.Score, sourceName: string) => void;
 }
 
 export const AudioTranscribeModal: React.FC<AudioTranscribeModalProps> = ({
   defaultBpm,
+  initialAudio,
   onClose,
   onApplyAsNewScore,
 }) => {
@@ -61,6 +63,13 @@ export const AudioTranscribeModal: React.FC<AudioTranscribeModalProps> = ({
   const previewCtxRef = useRef<AudioContext | null>(null);
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const rawBufferRef = useRef<AudioBuffer | null>(null);
+
+  useEffect(() => {
+    if (initialAudio) {
+      void decodeAudioBytes(initialAudio.buffer, initialAudio.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAudio]);
 
   useEffect(() => {
     return () => {

@@ -432,20 +432,29 @@ button:focus-visible {
   outline: none;
 }
 
-.score-scroll-host.drag-over::after {
-  content: '松开鼠标以导入吉他谱 (.gp / .gp3 / .gp4 / .gp5 / .gpx / .xml / .tex)';
+.window-drop-overlay {
   position: fixed;
-  inset: 54px 0 28px 0;
-  background: rgba(21, 23, 28, 0.86);
+  inset: 10px;
+  background: rgba(18, 21, 28, 0.88);
+  backdrop-filter: blur(4px);
   border: 2px dashed var(--accent);
-  color: var(--accent-hover);
-  font-size: 16px;
-  font-weight: 600;
+  border-radius: 10px;
+  z-index: 12000;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  z-index: 90;
+  gap: 8px;
   pointer-events: none;
+  color: var(--accent-hover);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.window-drop-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .score-paper {

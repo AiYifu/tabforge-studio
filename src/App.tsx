@@ -63,7 +63,17 @@ import {
   ScaleMatch,
   ScoreTheoryOverlayOptions,
 } from './music/harmonyAnalyzer';
-import { Moon, Music, Sparkles, Sun, Upload } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Moon,
+  Music,
+  Sparkles,
+  Sun,
+  Upload,
+} from 'lucide-react';
 import { TopTransportBar } from './components/TopTransportBar';
 import { ActiveBeatInspector, EditionPalette } from './components/EditionPalette';
 import { ScoreViewport, ScoreViewportHandle } from './components/ScoreViewport';
@@ -962,10 +972,6 @@ export const App: React.FC = () => {
           setCursor((c) => clampCursor(score, { ...c, barIndex: nextBar, beatIndex: 0 }));
           return;
         }
-        case ' ':
-          e.preventDefault();
-          viewportRef.current?.playPause();
-          return;
         case 'Delete':
           e.preventDefault();
           commitScoreChange(deleteNoteAtCursor(score, cursor));
@@ -1130,21 +1136,43 @@ export const App: React.FC = () => {
     };
   }, [handleDroppedFile]);
 
-  // Global hotkeys (F-keys + Ctrl+O/S/N) + Electron menu actions
+  // Global hotkeys (Space = always Play/Pause outside text fields, F-keys, Ctrl+O/S/N)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.key === ' ') {
+        if (audioModalOpen || shortcutsOpen) return;
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        const isTypingField =
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target?.isContentEditable ||
+          (tag === 'INPUT' &&
+            !['checkbox', 'radio', 'range', 'button', 'submit'].includes(
+              ((target as HTMLInputElement).type || 'text').toLowerCase()
+            ));
+        if (!isTypingField) {
+          e.preventDefault();
+          e.stopPropagation();
+          viewportRef.current?.playPause();
+        }
+        return;
+      }
+
       if (e.key === 'F4') {
         e.preventDefault();
         setRightDrawer((d) => (d === 'harmony' ? 'none' : 'harmony'));
       } else if (e.key === 'F5') {
         e.preventDefault();
         setShowFretboard((v) => !v);
+        setShowBottomDock(true);
       } else if (e.key === 'F6') {
         e.preventDefault();
         setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'));
       } else if (e.key === 'F7') {
         e.preventDefault();
         setShowMixer((v) => !v);
+        setShowBottomDock(true);
       } else if (e.key === 'F8') {
         e.preventDefault();
         handleToggleLoop();
@@ -1165,9 +1193,11 @@ export const App: React.FC = () => {
         handleNewScore();
       }
     };
-    window.addEventListener('keydown', onGlobalKey);
-    return () => window.removeEventListener('keydown', onGlobalKey);
+    window.addEventListener('keydown', onGlobalKey, { capture: true });
+    return () => window.removeEventListener('keydown', onGlobalKey, { capture: true });
   }, [
+    audioModalOpen,
+    shortcutsOpen,
     handleToggleLoop,
     handleToggleMetronome,
     handleToggleCountIn,
@@ -1705,8 +1735,35 @@ export const App: React.FC = () => {
                 setLeftWidth(192);
                 setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
               }}
-            />
+            >
+              <button
+                className="sash-toggle-v"
+                title="隐藏左侧制谱栏"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowLeftPalette(false);
+                  setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+                }}
+              >
+                <ChevronLeft size={13} />
+              </button>
+            </div>
           </>
+        )}
+        {(!showLeftPalette || practice.focusView) && (
+          <div className="collapsed-rail-v">
+            <button
+              title="展开左侧制谱工具栏"
+              onClick={() => {
+                if (practice.focusView) handleChangePracticeConfig({ focusView: false });
+                setShowLeftPalette(true);
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+              }}
+            >
+              <ChevronRight size={13} />
+            </button>
+          </div>
         )}
 
         {/* Center: Clean Ribbon + Score Canvas + Bottom Dock */}
@@ -1855,15 +1912,27 @@ export const App: React.FC = () => {
             onKeyCommand={handleCanvasKeyDown}
           />
 
-          {/* Bottom Dock: Fretboard & Multi-Track Global Mixer (Resizable) */}
-          {activeBottomDockVisible && (
+          {/* Bottom Dock: Fretboard & Multi-Track Global Mixer (Resizable + Collapse Arrow) */}
+          {activeBottomDockVisible ? (
             <>
               <div
                 className={`resize-sash-h ${activeDragEdge === 'bottom' ? 'dragging' : ''}`}
                 title="上下拖拽调整指板与混音台高度（双击恢复默认）"
                 onPointerDown={(e) => startPanelResize('bottom', e)}
                 onDoubleClick={() => setBottomHeight(210)}
-              />
+              >
+                <button
+                  className="sash-toggle-h"
+                  title="隐藏底部指板与混音台"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowBottomDock(false);
+                  }}
+                >
+                  <ChevronDown size={13} />
+                </button>
+              </div>
               <section
                 className="bottom-dock"
                 style={{ height: bottomHeight }}
@@ -1966,11 +2035,23 @@ export const App: React.FC = () => {
                 </div>
               </section>
             </>
+          ) : (
+            <div className="collapsed-rail-h">
+              <button
+                title="展开底部指板与多音轨混音台 (F5/F7)"
+                onClick={() => {
+                  setShowBottomDock(true);
+                  if (!showFretboard && !showMixer) setShowFretboard(true);
+                }}
+              >
+                <ChevronUp size={13} />
+              </button>
+            </div>
           )}
         </main>
 
-        {/* Right Drawer: Harmony Analysis / Practice Mode / Inspector (Resizable) */}
-        {rightDrawer !== 'none' && (
+        {/* Right Drawer: Harmony Analysis / Practice Mode / Inspector (Resizable + Collapse Arrow) */}
+        {rightDrawer !== 'none' ? (
           <>
             <div
               className={`resize-sash-v ${activeDragEdge === 'right' ? 'dragging' : ''}`}
@@ -1980,7 +2061,20 @@ export const App: React.FC = () => {
                 setRightWidth(324);
                 setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
               }}
-            />
+            >
+              <button
+                className="sash-toggle-v"
+                title="隐藏右侧乐理与练习栏"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRightDrawer('none');
+                  setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+                }}
+              >
+                <ChevronRight size={13} />
+              </button>
+            </div>
             <aside className="right-drawer" style={{ width: rightWidth }}>
             <div className="drawer-tabs">
               <button
@@ -2086,6 +2180,18 @@ export const App: React.FC = () => {
             )}
             </aside>
           </>
+        ) : (
+          <div className="collapsed-rail-v right">
+            <button
+              title="展开右侧乐理分析与练习面板 (F4/F6)"
+              onClick={() => {
+                setRightDrawer('harmony');
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+              }}
+            >
+              <ChevronLeft size={13} />
+            </button>
+          </div>
         )}
       </div>
 

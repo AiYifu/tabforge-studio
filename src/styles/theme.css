@@ -378,6 +378,111 @@ button:focus-visible {
   padding: 1px 0;
 }
 
+/* Edge Collapse / Expand Chevron Handles on Sidebars & Bottom Dock */
+.sash-toggle-v {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  z-index: 32;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
+}
+
+.sash-toggle-v:hover {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+  color: var(--accent-fg);
+}
+
+.sash-toggle-h {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  z-index: 32;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
+}
+
+.sash-toggle-h:hover {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+  color: var(--accent-fg);
+}
+
+.collapsed-rail-v {
+  width: 16px;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 24;
+}
+
+.collapsed-rail-v.right {
+  border-right: none;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.collapsed-rail-v button {
+  width: 14px;
+  height: 52px;
+  padding: 0;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.collapsed-rail-v button:hover {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+  color: var(--accent-fg);
+}
+
+.collapsed-rail-h {
+  height: 18px;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 24;
+}
+
+.collapsed-rail-h button {
+  height: 14px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.collapsed-rail-h button:hover {
+  background: var(--accent);
+  border-color: var(--accent-hover);
+  color: var(--accent-fg);
+}
+
 .palette-collapse-btn {
   width: 100%;
   justify-content: space-between;
@@ -1053,6 +1158,10 @@ button:focus-visible {
   .bottom-dock,
   .resize-sash-v,
   .resize-sash-h,
+  .collapsed-rail-v,
+  .collapsed-rail-h,
+  .sash-toggle-v,
+  .sash-toggle-h,
   .status-bar,
   .gp-caret-beat-band,
   .gp-caret-string-box,

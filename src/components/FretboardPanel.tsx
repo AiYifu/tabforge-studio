@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as alphaTab from '@coderline/alphatab';
 import { formatTuningLabel, midiToNoteName } from '../music/guitarTheory';
 import { alphaTabStringToGuitarString } from '../score/scoreEngine';
@@ -35,10 +35,27 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
 }) => {
   const [labelMode, setLabelMode] = useState<'fret' | 'note'>('note');
   const [hoverPos, setHoverPos] = useState<{ s: number; f: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 960, h: 156 });
   const scalePcSet = useMemo(
     () => new Set(scaleOverlay?.pitchClasses ?? []),
     [scaleOverlay]
   );
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 100 && rect.height > 50) {
+        setBoxSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const safeTuning = tuning.length > 0 ? tuning : [64, 59, 55, 50, 45, 40];
   const stringCount = safeTuning.length;
@@ -60,15 +77,21 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
     return map;
   }, [activeBeat, stringCount]);
 
-  // Realistic tapered guitar scale fret X coordinates
-  const svgW = 1140;
-  const nutX = 56;
+  // Dynamically fit SVG geometry to actual dragged container width & height (true 1:1 circles at any height!)
+  const svgW = Math.max(680, boxSize.w);
+  const svgH = Math.max(96, boxSize.h);
+  const topPad = Math.max(8, Math.round(svgH * 0.06));
+  const bottomPad = Math.max(18, Math.round(svgH * 0.13));
+  const boardH = Math.max(64, svgH - topPad - bottomPad);
+  const edgeInset = Math.max(10, Math.round(boardH * 0.09));
+  const stringGap = (boardH - edgeInset * 2) / Math.max(1, stringCount - 1);
+
+  const nutX = Math.max(44, Math.min(68, Math.round(svgW * 0.055)));
   const rightPad = 14;
-  const usableW = svgW - nutX - rightPad;
+  const usableW = Math.max(400, svgW - nutX - rightPad);
 
   const fretX = useMemo(() => {
     const xs: number[] = [nutX];
-    // Mild realistic taper (not extreme so fret 24 remains comfortably clickable)
     const weights: number[] = [];
     let totalW = 0;
     for (let f = 1; f <= fretCount; f++) {
@@ -82,16 +105,18 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
       xs.push(acc);
     }
     return xs;
-  }, [usableW]);
-
-  const topPad = 18;
-  const bottomPad = 24;
-  const stringGap = stringCount > 6 ? 18 : 20;
-  const boardH = (stringCount - 1) * stringGap + 24;
-  const svgH = topPad + boardH + bottomPad;
+  }, [nutX, usableW]);
 
   const getStringY = (guitarString: number) =>
-    topPad + 12 + (guitarString - 1) * stringGap;
+    topPad + edgeInset + (guitarString - 1) * stringGap;
+
+  // Dynamic marker radius & font size scale up smoothly as user drags dock taller
+  const activeDotR = Math.max(7.5, Math.min(14, stringGap * 0.39));
+  const scaleRootR = Math.max(7, Math.min(13, stringGap * 0.36));
+  const scaleDotR = Math.max(5.8, Math.min(11, stringGap * 0.31));
+  const noteFontSize = Math.max(9, Math.min(13.5, activeDotR * 1.05));
+  const scaleFontSize = Math.max(8, Math.min(12, scaleDotR * 1.15));
+  const inlayR = Math.max(3.5, Math.min(7, stringGap * 0.18));
 
   if (isPercussion) {
     return (
@@ -163,10 +188,23 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
         </div>
       </div>
 
-      <div style={{ width: '100%' }}>
+      <div
+        ref={wrapRef}
+        className="fretboard-svg-wrap"
+        style={{
+          flex: 1,
+          minHeight: 84,
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+        }}
+      >
         <svg
+          className="fretboard-svg"
           viewBox={`0 0 ${svgW} ${svgH}`}
-          style={{ width: '100%', height: 132, display: 'block' }}
+          style={{ width: '100%', height: '100%', display: 'block' }}
         >
           <defs>
             <linearGradient id="rosewoodGrad" x1="0" y1="0" x2="0" y2="1">
@@ -215,12 +253,12 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
                   opacity={0.75}
                 />
                 {SINGLE_DOT_FRETS.has(f) && (
-                  <circle cx={midX} cy={midY} r={4.2} fill="#d6cbb8" opacity={0.42} />
+                  <circle cx={midX} cy={midY} r={inlayR} fill="#d6cbb8" opacity={0.42} />
                 )}
                 {DOUBLE_DOT_FRETS.has(f) && (
                   <>
-                    <circle cx={midX} cy={topPad + boardH * 0.28} r={4.2} fill="#d6cbb8" opacity={0.48} />
-                    <circle cx={midX} cy={topPad + boardH * 0.72} r={4.2} fill="#d6cbb8" opacity={0.48} />
+                    <circle cx={midX} cy={topPad + boardH * 0.28} r={inlayR} fill="#d6cbb8" opacity={0.48} />
+                    <circle cx={midX} cy={topPad + boardH * 0.72} r={inlayR} fill="#d6cbb8" opacity={0.48} />
                   </>
                 )}
                 {isCapoFret && (
@@ -332,17 +370,17 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
                       <circle
                         cx={cx}
                         cy={y}
-                        r={isScaleRoot ? 7.8 : 6.4}
+                        r={isScaleRoot ? scaleRootR : scaleDotR}
                         fill={isScaleRoot ? 'rgba(14, 165, 233, 0.36)' : 'rgba(56, 189, 248, 0.18)'}
                         stroke={isScaleRoot ? '#38bdf8' : 'rgba(125, 211, 252, 0.55)'}
                         strokeWidth={isScaleRoot ? 1.8 : 1}
                       />
                       <text
                         x={cx}
-                        y={y + 3}
+                        y={y + scaleFontSize * 0.35}
                         textAnchor="middle"
                         fill={isScaleRoot ? '#e0f2fe' : '#bae6fd'}
-                        fontSize={8.5}
+                        fontSize={scaleFontSize}
                         fontWeight={isScaleRoot ? 800 : 600}
                         fontFamily="var(--font-mono)"
                         style={{ pointerEvents: 'none' }}
@@ -355,7 +393,7 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
                     <circle
                       cx={cx}
                       cy={y}
-                      r={7.5}
+                      r={scaleDotR}
                       fill="rgba(229, 160, 13, 0.3)"
                       stroke="#f5b427"
                       strokeWidth={1}
@@ -366,17 +404,17 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
                       <circle
                         cx={cx}
                         cy={y}
-                        r={8.5}
+                        r={activeDotR}
                         fill={isPlaying ? '#22c55e' : active.isBend ? '#ea580c' : '#e5a00d'}
                         stroke="#14171d"
                         strokeWidth={1.5}
                       />
                       <text
                         x={cx}
-                        y={y + 3.5}
+                        y={y + noteFontSize * 0.36}
                         textAnchor="middle"
                         fill="#111318"
-                        fontSize={9.5}
+                        fontSize={noteFontSize}
                         fontWeight={800}
                         fontFamily="var(--font-mono)"
                         style={{ pointerEvents: 'none' }}

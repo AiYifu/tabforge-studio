@@ -43,7 +43,7 @@ export const TrackMixerPanel: React.FC<TrackMixerPanelProps> = (props) => {
   const barCount = score.masterBars.length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: 186 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 130 }}>
       {/* Sub-header */}
       <div
         style={{

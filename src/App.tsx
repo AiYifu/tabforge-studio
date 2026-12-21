@@ -155,6 +155,27 @@ export const App: React.FC = () => {
     'harmony'
   );
 
+  // Draggable resizable panel dimensions (persisted in localStorage)
+  const readNumPref = (key: string, fallback: number, min: number, max: number) => {
+    try {
+      const v = Number(localStorage.getItem(key));
+      if (Number.isFinite(v) && v >= min && v <= max) return v;
+    } catch {
+      // ignore
+    }
+    return fallback;
+  };
+  const [leftWidth, setLeftWidth] = useState<number>(() =>
+    readNumPref('tabforge.leftWidth', 192, 148, 360)
+  );
+  const [rightWidth, setRightWidth] = useState<number>(() =>
+    readNumPref('tabforge.rightWidth', 324, 240, 560)
+  );
+  const [bottomHeight, setBottomHeight] = useState<number>(() =>
+    readNumPref('tabforge.bottomHeight', 210, 120, 440)
+  );
+  const [activeDragEdge, setActiveDragEdge] = useState<'left' | 'right' | 'bottom' | null>(null);
+
   // Automatic Music Theory (Harmony & Melody Scale) & On-Sheet Annotation Controls
   const [melodyTrackOverride, setMelodyTrackOverride] = useState<number | 'auto'>('auto');
   const [scaleOverlay, setScaleOverlay] = useState<FretboardScaleOverlay | null>(null);
@@ -199,6 +220,58 @@ export const App: React.FC = () => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  // Persist panel sizes
+  useEffect(() => {
+    try {
+      localStorage.setItem('tabforge.leftWidth', String(Math.round(leftWidth)));
+      localStorage.setItem('tabforge.rightWidth', String(Math.round(rightWidth)));
+      localStorage.setItem('tabforge.bottomHeight', String(Math.round(bottomHeight)));
+    } catch {
+      // ignore
+    }
+  }, [leftWidth, rightWidth, bottomHeight]);
+
+  // Smooth pointer drag resize handler for left, right, and bottom docks
+  const startPanelResize = useCallback(
+    (edge: 'left' | 'right' | 'bottom', e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origLeft = leftWidth;
+      const origRight = rightWidth;
+      const origBottom = bottomHeight;
+
+      setActiveDragEdge(edge);
+      document.body.style.cursor = edge === 'bottom' ? 'row-resize' : 'col-resize';
+
+      const onMove = (ev: PointerEvent) => {
+        if (edge === 'left') {
+          const next = Math.max(148, Math.min(360, origLeft + (ev.clientX - startX)));
+          setLeftWidth(next);
+        } else if (edge === 'right') {
+          const next = Math.max(240, Math.min(560, origRight - (ev.clientX - startX)));
+          setRightWidth(next);
+        } else {
+          const next = Math.max(120, Math.min(440, origBottom - (ev.clientY - startY)));
+          setBottomHeight(next);
+        }
+      };
+
+      const onUp = () => {
+        setActiveDragEdge(null);
+        document.body.style.cursor = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        // Trigger alphaTab responsive relayout cleanly once drag completes
+        window.dispatchEvent(new Event('resize'));
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [leftWidth, rightWidth, bottomHeight]
+  );
 
   // Persist & apply global UI font scale CSS variable
   useEffect(() => {
@@ -1481,64 +1554,77 @@ export const App: React.FC = () => {
 
       {/* Main 3-Column Workstation Body */}
       <div className="workspace-body">
-        {/* Left: Decluttered Collapsible Guitar Pro Palette */}
+        {/* Left: Decluttered Collapsible Guitar Pro Palette (Resizable) */}
         {showLeftPalette && !practice.focusView && (
-          <EditionPalette
-            active={activeInspector}
-            onSetDuration={(d) => {
-              commitScoreChange(setBeatDuration(score, cursor, d));
-              viewportRef.current?.focusCanvas();
-            }}
-            onCycleDots={() => commitScoreChange(cycleBeatDots(score, cursor))}
-            onToggleTriplet={() => commitScoreChange(toggleTriplet(score, cursor))}
-            onToggleRest={() => commitScoreChange(toggleRestAtCursor(score, cursor))}
-            onToggleTie={() => commitScoreChange(toggleTie(score, cursor))}
-            onToggleHammerPull={() => commitScoreChange(toggleHammerPull(score, cursor))}
-            onCycleSlide={() => commitScoreChange(cycleSlide(score, cursor))}
-            onCycleBend={() => commitScoreChange(cycleBend(score, cursor))}
-            onTogglePalmMute={() => commitScoreChange(togglePalmMute(score, cursor))}
-            onToggleLetRing={() => commitScoreChange(toggleLetRing(score, cursor))}
-            onToggleDeadNote={() => commitScoreChange(toggleDeadNote(score, cursor))}
-            onToggleGhostNote={() => commitScoreChange(toggleGhostNote(score, cursor))}
-            onToggleVibrato={() => commitScoreChange(toggleVibrato(score, cursor))}
-            onCycleHarmonic={() => commitScoreChange(cycleHarmonic(score, cursor))}
-            onCycleAccent={() => commitScoreChange(cycleAccent(score, cursor))}
-            onCycleBrush={() => commitScoreChange(cycleBrush(score, cursor))}
-            onSetDynamic={(d) => commitScoreChange(setBeatDynamic(score, cursor, d))}
-            onApplyChord={(ch: ChordPreset) => commitScoreChange(applyChordPreset(score, cursor, ch))}
-            onInsertBeat={() => {
-              const res = insertBeatAfter(score, cursor);
-              commitScoreChange(res.score, { nextCursor: res.cursor });
-            }}
-            onDeleteBeat={() => {
-              const res = deleteBeatAt(score, cursor);
-              commitScoreChange(res.score, { nextCursor: res.cursor });
-            }}
-            onInsertBar={() => {
-              const res = insertBarAfter(score, cursor.barIndex);
-              commitScoreChange(res.score, {
-                nextCursor: { ...cursor, barIndex: res.newBarIndex, beatIndex: 0 },
-              });
-            }}
-            onDeleteBar={() => {
-              const res = deleteBarAt(score, cursor.barIndex);
-              commitScoreChange(res.score, {
-                nextCursor: { ...cursor, barIndex: res.nextBarIndex, beatIndex: 0 },
-              });
-            }}
-            onToggleRepeatStart={() =>
-              commitScoreChange(toggleRepeatStart(score, cursor.barIndex))
-            }
-            onCycleRepeatEnd={() =>
-              commitScoreChange(cycleRepeatEnd(score, cursor.barIndex))
-            }
-            onSetTimeSig={(n, d) =>
-              commitScoreChange(setMasterBarTimeSignature(score, cursor.barIndex, n, d))
-            }
-            onSetSection={(text) =>
-              commitScoreChange(setBarSection(score, cursor.barIndex, text))
-            }
-          />
+          <>
+            <div style={{ width: leftWidth, flexShrink: 0, display: 'flex', minHeight: 0 }}>
+              <EditionPalette
+                active={activeInspector}
+                onSetDuration={(d) => {
+                  commitScoreChange(setBeatDuration(score, cursor, d));
+                  viewportRef.current?.focusCanvas();
+                }}
+                onCycleDots={() => commitScoreChange(cycleBeatDots(score, cursor))}
+                onToggleTriplet={() => commitScoreChange(toggleTriplet(score, cursor))}
+                onToggleRest={() => commitScoreChange(toggleRestAtCursor(score, cursor))}
+                onToggleTie={() => commitScoreChange(toggleTie(score, cursor))}
+                onToggleHammerPull={() => commitScoreChange(toggleHammerPull(score, cursor))}
+                onCycleSlide={() => commitScoreChange(cycleSlide(score, cursor))}
+                onCycleBend={() => commitScoreChange(cycleBend(score, cursor))}
+                onTogglePalmMute={() => commitScoreChange(togglePalmMute(score, cursor))}
+                onToggleLetRing={() => commitScoreChange(toggleLetRing(score, cursor))}
+                onToggleDeadNote={() => commitScoreChange(toggleDeadNote(score, cursor))}
+                onToggleGhostNote={() => commitScoreChange(toggleGhostNote(score, cursor))}
+                onToggleVibrato={() => commitScoreChange(toggleVibrato(score, cursor))}
+                onCycleHarmonic={() => commitScoreChange(cycleHarmonic(score, cursor))}
+                onCycleAccent={() => commitScoreChange(cycleAccent(score, cursor))}
+                onCycleBrush={() => commitScoreChange(cycleBrush(score, cursor))}
+                onSetDynamic={(d) => commitScoreChange(setBeatDynamic(score, cursor, d))}
+                onApplyChord={(ch: ChordPreset) => commitScoreChange(applyChordPreset(score, cursor, ch))}
+                onInsertBeat={() => {
+                  const res = insertBeatAfter(score, cursor);
+                  commitScoreChange(res.score, { nextCursor: res.cursor });
+                }}
+                onDeleteBeat={() => {
+                  const res = deleteBeatAt(score, cursor);
+                  commitScoreChange(res.score, { nextCursor: res.cursor });
+                }}
+                onInsertBar={() => {
+                  const res = insertBarAfter(score, cursor.barIndex);
+                  commitScoreChange(res.score, {
+                    nextCursor: { ...cursor, barIndex: res.newBarIndex, beatIndex: 0 },
+                  });
+                }}
+                onDeleteBar={() => {
+                  const res = deleteBarAt(score, cursor.barIndex);
+                  commitScoreChange(res.score, {
+                    nextCursor: { ...cursor, barIndex: res.nextBarIndex, beatIndex: 0 },
+                  });
+                }}
+                onToggleRepeatStart={() =>
+                  commitScoreChange(toggleRepeatStart(score, cursor.barIndex))
+                }
+                onCycleRepeatEnd={() =>
+                  commitScoreChange(cycleRepeatEnd(score, cursor.barIndex))
+                }
+                onSetTimeSig={(n, d) =>
+                  commitScoreChange(setMasterBarTimeSignature(score, cursor.barIndex, n, d))
+                }
+                onSetSection={(text) =>
+                  commitScoreChange(setBarSection(score, cursor.barIndex, text))
+                }
+              />
+            </div>
+            <div
+              className={`resize-sash-v ${activeDragEdge === 'left' ? 'dragging' : ''}`}
+              title="拖拽调整左侧栏宽度（双击恢复默认）"
+              onPointerDown={(e) => startPanelResize('left', e)}
+              onDoubleClick={() => {
+                setLeftWidth(192);
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+              }}
+            />
+          </>
         )}
 
         {/* Center: Clean Ribbon + Score Canvas + Bottom Dock */}
@@ -1671,104 +1757,131 @@ export const App: React.FC = () => {
             onKeyCommand={handleCanvasKeyDown}
           />
 
-          {/* Bottom Dock: Fretboard & Multi-Track Global Mixer */}
+          {/* Bottom Dock: Fretboard & Multi-Track Global Mixer (Resizable) */}
           {activeBottomDockVisible && (
-            <section className="bottom-dock" aria-label="指板与多音轨工作台">
-              <div className="dock-header">
-                <div className="dock-tabs">
-                  {showFretboard && showMixer && (
-                    <button
-                      className={`dock-tab ${bottomTab === 'both' ? 'active' : ''}`}
-                      onClick={() => setBottomTab('both')}
-                    >
-                      指板 + 音轨双显
-                    </button>
+            <>
+              <div
+                className={`resize-sash-h ${activeDragEdge === 'bottom' ? 'dragging' : ''}`}
+                title="上下拖拽调整指板与混音台高度（双击恢复默认）"
+                onPointerDown={(e) => startPanelResize('bottom', e)}
+                onDoubleClick={() => setBottomHeight(210)}
+              />
+              <section
+                className="bottom-dock"
+                style={{ height: bottomHeight }}
+                aria-label="指板与多音轨工作台"
+              >
+                <div className="dock-header">
+                  <div className="dock-tabs">
+                    {showFretboard && showMixer && (
+                      <button
+                        className={`dock-tab ${bottomTab === 'both' ? 'active' : ''}`}
+                        onClick={() => {
+                          setBottomTab('both');
+                          if (bottomHeight < 320) setBottomHeight(340);
+                        }}
+                      >
+                        指板 + 音轨双显
+                      </button>
+                    )}
+                    {showFretboard && (
+                      <button
+                        className={`dock-tab ${bottomTab === 'fretboard' || !showMixer ? 'active' : ''}`}
+                        onClick={() => setBottomTab('fretboard')}
+                      >
+                        交互式指板 (F5)
+                      </button>
+                    )}
+                    {showMixer && (
+                      <button
+                        className={`dock-tab ${bottomTab === 'mixer' || !showFretboard ? 'active' : ''}`}
+                        onClick={() => setBottomTab('mixer')}
+                      >
+                        多音轨混音台 & 小节总览 (F7)
+                      </button>
+                    )}
+                  </div>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+                    当前编辑轨：{currentTrack?.name || 'Track 1'}
+                  </span>
+                </div>
+
+                <div className="bottom-dock-body">
+                  {showFretboard && (bottomTab === 'both' || bottomTab === 'fretboard' || !showMixer) && (
+                    <FretboardPanel
+                      tuning={currentStaff?.tuning ?? [64, 59, 55, 50, 45, 40]}
+                      capo={currentStaff?.capo ?? 0}
+                      isPercussion={Boolean(currentStaff?.isPercussion)}
+                      activeBeat={isPlaying && playedBeat ? playedBeat : currentBeat}
+                      cursorGuitarString={cursor.guitarString}
+                      isPlaying={isPlaying}
+                      scaleOverlay={scaleOverlay}
+                      onClearScaleOverlay={() => setScaleOverlay(null)}
+                      onSelectFret={(gStr, fret) => {
+                        const targetCursor = { ...cursor, guitarString: gStr };
+                        setCursor(targetCursor);
+                        commitScoreChange(setNoteFret(score, targetCursor, fret), {
+                          nextCursor: targetCursor,
+                        });
+                        viewportRef.current?.focusCanvas();
+                      }}
+                    />
                   )}
-                  {showFretboard && (
-                    <button
-                      className={`dock-tab ${bottomTab === 'fretboard' || !showMixer ? 'active' : ''}`}
-                      onClick={() => setBottomTab('fretboard')}
-                    >
-                      交互式指板 (F5)
-                    </button>
-                  )}
-                  {showMixer && (
-                    <button
-                      className={`dock-tab ${bottomTab === 'mixer' || !showFretboard ? 'active' : ''}`}
-                      onClick={() => setBottomTab('mixer')}
-                    >
-                      多音轨混音台 & 小节总览 (F7)
-                    </button>
+
+                  {showMixer && (bottomTab === 'both' || bottomTab === 'mixer' || !showFretboard) && (
+                    <TrackMixerPanel
+                      score={score}
+                      activeTrackIndex={cursor.trackIndex}
+                      visibleTrackIndexes={visibleTrackIndexes}
+                      activeBarIndex={displayBarNumber - 1}
+                      loopRange={
+                        practice.enabled || loopEnabled
+                          ? { start: practice.startBar, end: practice.endBar }
+                          : null
+                      }
+                      mixState={mixState}
+                      onSelectTrack={handleSelectTrack}
+                      onToggleTrackVisible={handleToggleTrackVisible}
+                      onJumpToTrackBar={(tIdx, bIdx) => {
+                        if (!visibleTrackIndexes.includes(tIdx)) {
+                          setVisibleTrackIndexes([tIdx]);
+                        }
+                        const nextC = clampCursor(score, {
+                          ...cursor,
+                          trackIndex: tIdx,
+                          barIndex: bIdx,
+                          beatIndex: 0,
+                        });
+                        setCursor(nextC);
+                        if (isPlaying) viewportRef.current?.jumpToBar(bIdx);
+                        viewportRef.current?.focusCanvas();
+                      }}
+                      onToggleMute={handleToggleMute}
+                      onToggleSolo={handleToggleSolo}
+                      onChangeVolume={handleChangeVolume}
+                      onAddTrack={handleAddTrack}
+                      onRemoveTrack={handleRemoveTrack}
+                    />
                   )}
                 </div>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  当前编辑轨：{currentTrack?.name || 'Track 1'}
-                </span>
-              </div>
-
-              {showFretboard && (bottomTab === 'both' || bottomTab === 'fretboard' || !showMixer) && (
-                <FretboardPanel
-                  tuning={currentStaff?.tuning ?? [64, 59, 55, 50, 45, 40]}
-                  capo={currentStaff?.capo ?? 0}
-                  isPercussion={Boolean(currentStaff?.isPercussion)}
-                  activeBeat={isPlaying && playedBeat ? playedBeat : currentBeat}
-                  cursorGuitarString={cursor.guitarString}
-                  isPlaying={isPlaying}
-                  scaleOverlay={scaleOverlay}
-                  onClearScaleOverlay={() => setScaleOverlay(null)}
-                  onSelectFret={(gStr, fret) => {
-                    const targetCursor = { ...cursor, guitarString: gStr };
-                    setCursor(targetCursor);
-                    commitScoreChange(setNoteFret(score, targetCursor, fret), {
-                      nextCursor: targetCursor,
-                    });
-                    viewportRef.current?.focusCanvas();
-                  }}
-                />
-              )}
-
-              {showMixer && (bottomTab === 'both' || bottomTab === 'mixer' || !showFretboard) && (
-                <TrackMixerPanel
-                  score={score}
-                  activeTrackIndex={cursor.trackIndex}
-                  visibleTrackIndexes={visibleTrackIndexes}
-                  activeBarIndex={displayBarNumber - 1}
-                  loopRange={
-                    practice.enabled || loopEnabled
-                      ? { start: practice.startBar, end: practice.endBar }
-                      : null
-                  }
-                  mixState={mixState}
-                  onSelectTrack={handleSelectTrack}
-                  onToggleTrackVisible={handleToggleTrackVisible}
-                  onJumpToTrackBar={(tIdx, bIdx) => {
-                    if (!visibleTrackIndexes.includes(tIdx)) {
-                      setVisibleTrackIndexes([tIdx]);
-                    }
-                    const nextC = clampCursor(score, {
-                      ...cursor,
-                      trackIndex: tIdx,
-                      barIndex: bIdx,
-                      beatIndex: 0,
-                    });
-                    setCursor(nextC);
-                    if (isPlaying) viewportRef.current?.jumpToBar(bIdx);
-                    viewportRef.current?.focusCanvas();
-                  }}
-                  onToggleMute={handleToggleMute}
-                  onToggleSolo={handleToggleSolo}
-                  onChangeVolume={handleChangeVolume}
-                  onAddTrack={handleAddTrack}
-                  onRemoveTrack={handleRemoveTrack}
-                />
-              )}
-            </section>
+              </section>
+            </>
           )}
         </main>
 
-        {/* Right Drawer: Harmony Analysis / Practice Mode / Song & Track Inspector */}
+        {/* Right Drawer: Harmony Analysis / Practice Mode / Inspector (Resizable) */}
         {rightDrawer !== 'none' && (
-          <aside className="right-drawer">
+          <>
+            <div
+              className={`resize-sash-v ${activeDragEdge === 'right' ? 'dragging' : ''}`}
+              title="拖拽调整右侧栏宽度（双击恢复默认）"
+              onPointerDown={(e) => startPanelResize('right', e)}
+              onDoubleClick={() => {
+                setRightWidth(324);
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 40);
+              }}
+            />
+            <aside className="right-drawer" style={{ width: rightWidth }}>
             <div className="drawer-tabs">
               <button
                 className={`drawer-tab ${rightDrawer === 'harmony' ? 'active' : ''}`}
@@ -1871,7 +1984,8 @@ export const App: React.FC = () => {
                 }
               />
             )}
-          </aside>
+            </aside>
+          </>
         )}
       </div>
 

@@ -111,7 +111,7 @@ export const FretboardPanel: React.FC<FretboardPanelProps> = ({
   }
 
   return (
-    <div style={{ padding: '6px 12px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div style={{ padding: '6px 12px 8px', display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, color: 'var(--text-secondary)' }}>
           <span>

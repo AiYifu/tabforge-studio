@@ -37,6 +37,11 @@ const electronApi = {
     gpBytes: Uint8Array;
     trackIndex: number;
     barIndex: number;
+    beatIndex?: number;
+    guitarString?: number;
+    visibleTrackIndexes?: number[];
+    scrollTop?: number;
+    scrollLeft?: number;
     isDirty: boolean;
   }): Promise<{ ok: boolean }> => ipcRenderer.invoke('session:saveLastScore', payload),
   loadLastSession: (): Promise<{
@@ -45,6 +50,11 @@ const electronApi = {
     data: Uint8Array;
     trackIndex: number;
     barIndex: number;
+    beatIndex: number;
+    guitarString: number;
+    visibleTrackIndexes: number[];
+    scrollTop: number;
+    scrollLeft: number;
     isDirty: boolean;
     sourceExt: string;
   } | null> => ipcRenderer.invoke('session:loadLastScore'),

@@ -23,6 +23,8 @@ export interface ScoreViewportHandle {
   changeTrackVolume: (trackIndex: number, volumeRatio: number) => void;
   loadSoundFontUrl: (url: string) => Promise<boolean>;
   loadSoundFontBytes: (bytes: Uint8Array) => void;
+  getScrollPosition: () => { top: number; left: number };
+  setScrollPosition: (top: number, left: number) => void;
   focusCanvas: () => void;
 }
 
@@ -70,6 +72,7 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const prevTickRef = useRef<number>(0);
+  const pendingScrollRef = useRef<{ top: number; left: number } | null>(null);
   const loopBarsRef = useRef<{ start: number; end: number } | null>(props.loopBars);
   const scoreRef = useRef<alphaTab.model.Score>(props.score);
   const cursorRef = useRef<EditorCursor>(props.cursor);
@@ -305,6 +308,16 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
 
     api.postRenderFinished.on(() => {
       computeCaretRect();
+      if (pendingScrollRef.current && scrollHostRef.current) {
+        const target = pendingScrollRef.current;
+        pendingScrollRef.current = null;
+        requestAnimationFrame(() => {
+          if (scrollHostRef.current) {
+            scrollHostRef.current.scrollTop = target.top;
+            scrollHostRef.current.scrollLeft = target.left;
+          }
+        });
+      }
       // Re-apply active loop range after re-render
       if (loopBarsRef.current) {
         const rng = getBarTickRange(loopBarsRef.current.start, loopBarsRef.current.end);
@@ -361,6 +374,17 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
       loadSoundFontUrl: async (url: string) => loadSfFromUrl(url),
       loadSoundFontBytes: (bytes: Uint8Array) => {
         api.loadSoundFont(bytes, false);
+      },
+      getScrollPosition: () => ({
+        top: scrollHostRef.current?.scrollTop ?? 0,
+        left: scrollHostRef.current?.scrollLeft ?? 0,
+      }),
+      setScrollPosition: (top: number, left: number) => {
+        pendingScrollRef.current = { top, left };
+        if (scrollHostRef.current) {
+          scrollHostRef.current.scrollTop = top;
+          scrollHostRef.current.scrollLeft = left;
+        }
       },
       focusCanvas: () => {
         scrollHostRef.current?.focus();

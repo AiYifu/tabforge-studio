@@ -93,6 +93,49 @@ import { AudioTranscribeModal } from './components/AudioTranscribeModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 
 const MAX_UNDO = 40;
+const PREFS_KEY = 'tabforge.prefs.v1';
+
+interface SavedUserPrefs {
+  layoutMode: 'page' | 'horizontal';
+  staveMode: 'both' | 'tabOnly';
+  zoom: number;
+  fontScale: number;
+  darkPaper: boolean;
+  showLeftPalette: boolean;
+  showFretboard: boolean;
+  showMixer: boolean;
+  showBottomDock: boolean;
+  bottomTab: 'fretboard' | 'mixer' | 'both';
+  rightDrawer: 'none' | 'practice' | 'harmony' | 'inspector';
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
+  metronomeEnabled: boolean;
+  countInEnabled: boolean;
+  loopEnabled: boolean;
+  playbackSpeed: number;
+  theoryOverlay: ScoreTheoryOverlayOptions;
+  soundFontPreset: 'generaluser' | 'sonivox' | 'custom';
+  soundFontLabel: string;
+  customSoundFontPath: string | null;
+  practiceDefaults: {
+    startSpeedPct: number;
+    targetSpeedPct: number;
+    stepPct: number;
+    loopsPerStep: number;
+    focusView: boolean;
+  };
+}
+
+function loadSavedPrefs(): Partial<SavedUserPrefs> {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<SavedUserPrefs>;
+  } catch {
+    return {};
+  }
+}
 
 function downloadBytesInBrowser(bytes: Uint8Array, fileName: string, mime = 'application/octet-stream'): void {
   const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
@@ -129,28 +172,59 @@ export const App: React.FC = () => {
   const digitBufferRef = useRef<{ digit: string; cursorKey: string } | null>(null);
   const clipboardBeatRef = useRef<CopiedBeatData | null>(null);
 
+  // Load persisted preferences once on startup
+  const initialPrefs = useMemo(() => loadSavedPrefs(), []);
+
   // Playback & alphaTab state
   const viewportRef = useRef<ScoreViewportHandle | null>(null);
   const [soundFontReady, setSoundFontReady] = useState(false);
-  const [soundFontPreset, setSoundFontPreset] = useState<'generaluser' | 'sonivox' | 'custom'>('generaluser');
-  const [soundFontLabel, setSoundFontLabel] = useState<string>('GeneralUser GS 高保真');
+  const [soundFontPreset, setSoundFontPreset] = useState<'generaluser' | 'sonivox' | 'custom'>(
+    initialPrefs.soundFontPreset ?? 'generaluser'
+  );
+  const [soundFontLabel, setSoundFontLabel] = useState<string>(
+    initialPrefs.soundFontLabel ?? 'GeneralUser GS 高保真'
+  );
+  const [customSoundFontPath, setCustomSoundFontPath] = useState<string | null>(
+    initialPrefs.customSoundFontPath ?? null
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [timeInfo, setTimeInfo] = useState({ currentTime: 0, endTime: 0, currentTick: 0, endTick: 0 });
   const [playedBeat, setPlayedBeat] = useState<alphaTab.model.Beat | null>(null);
-  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
-  const [metronomeEnabled, setMetronomeEnabled] = useState(false);
-  const [countInEnabled, setCountInEnabled] = useState(false);
-  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(
+    typeof initialPrefs.playbackSpeed === 'number' ? initialPrefs.playbackSpeed : 1.0
+  );
+  const [metronomeEnabled, setMetronomeEnabled] = useState<boolean>(
+    Boolean(initialPrefs.metronomeEnabled)
+  );
+  const [countInEnabled, setCountInEnabled] = useState<boolean>(
+    Boolean(initialPrefs.countInEnabled)
+  );
+  const [loopEnabled, setLoopEnabled] = useState<boolean>(Boolean(initialPrefs.loopEnabled));
 
   // Track visibility & live mixer state
   const [visibleTrackIndexes, setVisibleTrackIndexes] = useState<number[]>([0]);
   const [mixState, setMixState] = useState<Record<number, TrackMixState>>({});
 
-  // Layout & panels (cleaner default so sheet music owns the stage)
-  const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>('page');
-  const [staveMode, setStaveMode] = useState<'both' | 'tabOnly'>('both');
-  const [zoom, setZoom] = useState<number>(1.0);
+  // Layout & panels (all persisted across restarts)
+  const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>(
+    initialPrefs.layoutMode ?? 'page'
+  );
+  const [staveMode, setStaveMode] = useState<'both' | 'tabOnly'>(
+    initialPrefs.staveMode ?? 'both'
+  );
+  const [zoom, setZoom] = useState<number>(
+    typeof initialPrefs.zoom === 'number' && initialPrefs.zoom >= 0.6 && initialPrefs.zoom <= 1.6
+      ? initialPrefs.zoom
+      : 1.0
+  );
   const [fontScale, setFontScale] = useState<number>(() => {
+    if (
+      typeof initialPrefs.fontScale === 'number' &&
+      initialPrefs.fontScale >= 0.85 &&
+      initialPrefs.fontScale <= 1.45
+    ) {
+      return initialPrefs.fontScale;
+    }
     try {
       const saved = Number(localStorage.getItem('tabforge.fontScale'));
       if (Number.isFinite(saved) && saved >= 0.85 && saved <= 1.45) return saved;
@@ -159,20 +233,35 @@ export const App: React.FC = () => {
     }
     return 1.0;
   });
-  const [darkPaper, setDarkPaper] = useState<boolean>(false);
-  const [showLeftPalette, setShowLeftPalette] = useState<boolean>(true);
-  const [showFretboard, setShowFretboard] = useState<boolean>(true);
-  const [showMixer, setShowMixer] = useState<boolean>(true);
-  const [showBottomDock, setShowBottomDock] = useState<boolean>(true);
-  const [bottomTab, setBottomTab] = useState<'fretboard' | 'mixer' | 'both'>('fretboard');
+  const [darkPaper, setDarkPaper] = useState<boolean>(Boolean(initialPrefs.darkPaper));
+  const [showLeftPalette, setShowLeftPalette] = useState<boolean>(
+    initialPrefs.showLeftPalette ?? true
+  );
+  const [showFretboard, setShowFretboard] = useState<boolean>(initialPrefs.showFretboard ?? true);
+  const [showMixer, setShowMixer] = useState<boolean>(initialPrefs.showMixer ?? true);
+  const [showBottomDock, setShowBottomDock] = useState<boolean>(
+    initialPrefs.showBottomDock ?? true
+  );
+  const [bottomTab, setBottomTab] = useState<'fretboard' | 'mixer' | 'both'>(
+    initialPrefs.bottomTab ?? 'fretboard'
+  );
   const [rightDrawer, setRightDrawer] = useState<'none' | 'practice' | 'harmony' | 'inspector'>(
-    'harmony'
+    initialPrefs.rightDrawer ?? 'harmony'
   );
 
-  // Draggable resizable panel dimensions (persisted in localStorage)
-  const readNumPref = (key: string, fallback: number, min: number, max: number) => {
+  // Draggable resizable panel dimensions (persisted in preferences)
+  const readNumPref = (
+    prefVal: number | undefined,
+    legacyKey: string,
+    fallback: number,
+    min: number,
+    max: number
+  ) => {
+    if (typeof prefVal === 'number' && Number.isFinite(prefVal) && prefVal >= min && prefVal <= max) {
+      return prefVal;
+    }
     try {
-      const v = Number(localStorage.getItem(key));
+      const v = Number(localStorage.getItem(legacyKey));
       if (Number.isFinite(v) && v >= min && v <= max) return v;
     } catch {
       // ignore
@@ -180,24 +269,26 @@ export const App: React.FC = () => {
     return fallback;
   };
   const [leftWidth, setLeftWidth] = useState<number>(() =>
-    readNumPref('tabforge.leftWidth', 192, 148, 360)
+    readNumPref(initialPrefs.leftWidth, 'tabforge.leftWidth', 192, 148, 360)
   );
   const [rightWidth, setRightWidth] = useState<number>(() =>
-    readNumPref('tabforge.rightWidth', 324, 240, 560)
+    readNumPref(initialPrefs.rightWidth, 'tabforge.rightWidth', 324, 240, 560)
   );
   const [bottomHeight, setBottomHeight] = useState<number>(() =>
-    readNumPref('tabforge.bottomHeight', 210, 120, 440)
+    readNumPref(initialPrefs.bottomHeight, 'tabforge.bottomHeight', 210, 120, 440)
   );
   const [activeDragEdge, setActiveDragEdge] = useState<'left' | 'right' | 'bottom' | null>(null);
 
   // Automatic Music Theory (Harmony & Melody Scale) & On-Sheet Annotation Controls
   const [melodyTrackOverride, setMelodyTrackOverride] = useState<number | 'auto'>('auto');
   const [scaleOverlay, setScaleOverlay] = useState<FretboardScaleOverlay | null>(null);
-  const [theoryOverlay, setTheoryOverlay] = useState<ScoreTheoryOverlayOptions>({
-    showChords: true,
-    showRoman: true,
-    showScales: true,
-  });
+  const [theoryOverlay, setTheoryOverlay] = useState<ScoreTheoryOverlayOptions>(
+    initialPrefs.theoryOverlay ?? {
+      showChords: true,
+      showRoman: true,
+      showScales: true,
+    }
+  );
   const sfFileInputRef = useRef<HTMLInputElement>(null);
 
   // Modals, drag-and-drop & toast
@@ -217,14 +308,14 @@ export const App: React.FC = () => {
     enabled: false,
     startBar: 4,
     endBar: 7,
-    startSpeedPct: 65,
-    targetSpeedPct: 100,
-    stepPct: 5,
-    loopsPerStep: 2,
-    currentSpeedPct: 65,
+    startSpeedPct: initialPrefs.practiceDefaults?.startSpeedPct ?? 65,
+    targetSpeedPct: initialPrefs.practiceDefaults?.targetSpeedPct ?? 100,
+    stepPct: initialPrefs.practiceDefaults?.stepPct ?? 5,
+    loopsPerStep: initialPrefs.practiceDefaults?.loopsPerStep ?? 2,
+    currentSpeedPct: initialPrefs.practiceDefaults?.startSpeedPct ?? 65,
     completedLoops: 0,
     muteActiveTrack: false,
-    focusView: false,
+    focusView: initialPrefs.practiceDefaults?.focusView ?? false,
   });
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
@@ -235,16 +326,77 @@ export const App: React.FC = () => {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  // Persist panel sizes
+  // Persist ALL user settings & layout dimensions automatically
   useEffect(() => {
     try {
+      const payload: SavedUserPrefs = {
+        layoutMode,
+        staveMode,
+        zoom,
+        fontScale,
+        darkPaper,
+        showLeftPalette,
+        showFretboard,
+        showMixer,
+        showBottomDock,
+        bottomTab,
+        rightDrawer,
+        leftWidth: Math.round(leftWidth),
+        rightWidth: Math.round(rightWidth),
+        bottomHeight: Math.round(bottomHeight),
+        metronomeEnabled,
+        countInEnabled,
+        loopEnabled,
+        playbackSpeed,
+        theoryOverlay,
+        soundFontPreset,
+        soundFontLabel,
+        customSoundFontPath,
+        practiceDefaults: {
+          startSpeedPct: practice.startSpeedPct,
+          targetSpeedPct: practice.targetSpeedPct,
+          stepPct: practice.stepPct,
+          loopsPerStep: practice.loopsPerStep,
+          focusView: practice.focusView,
+        },
+      };
+      localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
+      localStorage.setItem('tabforge.fontScale', String(fontScale));
       localStorage.setItem('tabforge.leftWidth', String(Math.round(leftWidth)));
       localStorage.setItem('tabforge.rightWidth', String(Math.round(rightWidth)));
       localStorage.setItem('tabforge.bottomHeight', String(Math.round(bottomHeight)));
     } catch {
       // ignore
     }
-  }, [leftWidth, rightWidth, bottomHeight]);
+  }, [
+    layoutMode,
+    staveMode,
+    zoom,
+    fontScale,
+    darkPaper,
+    showLeftPalette,
+    showFretboard,
+    showMixer,
+    showBottomDock,
+    bottomTab,
+    rightDrawer,
+    leftWidth,
+    rightWidth,
+    bottomHeight,
+    metronomeEnabled,
+    countInEnabled,
+    loopEnabled,
+    playbackSpeed,
+    theoryOverlay,
+    soundFontPreset,
+    soundFontLabel,
+    customSoundFontPath,
+    practice.startSpeedPct,
+    practice.targetSpeedPct,
+    practice.stepPct,
+    practice.loopsPerStep,
+    practice.focusView,
+  ]);
 
   // Smooth pointer drag resize handler for left, right, and bottom docks
   const startPanelResize = useCallback(
@@ -305,18 +457,27 @@ export const App: React.FC = () => {
         fileName: string;
         trackIndex: number;
         barIndex: number;
+        beatIndex?: number;
+        guitarString?: number;
+        visibleTrackIndexes?: number[];
         isDirty: boolean;
       }
     ) => {
       if (!window.tabforge?.saveLastSession) return;
       try {
         const gpBytes = exportScoreToGp(targetScore);
+        const scroll = viewportRef.current?.getScrollPosition() ?? { top: 0, left: 0 };
         void window.tabforge.saveLastSession({
           filePath: meta.filePath,
           fileName: meta.fileName,
           gpBytes,
           trackIndex: meta.trackIndex,
           barIndex: meta.barIndex,
+          beatIndex: meta.beatIndex ?? 0,
+          guitarString: meta.guitarString ?? 6,
+          visibleTrackIndexes: meta.visibleTrackIndexes ?? [meta.trackIndex],
+          scrollTop: Math.round(scroll.top),
+          scrollLeft: Math.round(scroll.left),
           isDirty: meta.isDirty,
         });
       } catch {
@@ -326,7 +487,7 @@ export const App: React.FC = () => {
     []
   );
 
-  // Auto-restore last opened/edited score on app startup
+  // Auto-restore last opened/edited score, cursor, track visibility, and exact scroll position on startup
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -345,10 +506,26 @@ export const App: React.FC = () => {
           const restored = loadScoreFromBytes(last.data, loadName);
           const analysis = loadNewScoreInstance(restored, last.fileName, last.filePath, true);
           setIsDirty(last.isDirty);
+
           const safeTrack = Math.max(0, Math.min(restored.tracks.length - 1, last.trackIndex || 0));
           const safeBar = Math.max(0, Math.min(restored.masterBars.length - 1, last.barIndex || 0));
-          setVisibleTrackIndexes([safeTrack]);
-          setCursor((c) => clampCursor(restored, { ...c, trackIndex: safeTrack, barIndex: safeBar, beatIndex: 0 }));
+          const safeVisible =
+            Array.isArray(last.visibleTrackIndexes) && last.visibleTrackIndexes.length > 0
+              ? last.visibleTrackIndexes.filter((i) => i >= 0 && i < restored.tracks.length)
+              : [safeTrack];
+          setVisibleTrackIndexes(safeVisible.length > 0 ? safeVisible : [safeTrack]);
+          setCursor(
+            clampCursor(restored, {
+              trackIndex: safeTrack,
+              barIndex: safeBar,
+              voiceIndex: 0,
+              beatIndex: last.beatIndex || 0,
+              guitarString: last.guitarString || getTrackStringCount(restored, safeTrack),
+            })
+          );
+          if ((last.scrollTop || 0) > 0 || (last.scrollLeft || 0) > 0) {
+            viewportRef.current?.setScrollPosition(last.scrollTop || 0, last.scrollLeft || 0);
+          }
           showToast(
             `已恢复上次曲谱「${restored.title || last.fileName}」(${analysis.key.labelZh})`
           );
@@ -374,13 +551,28 @@ export const App: React.FC = () => {
         fileName,
         trackIndex: cursor.trackIndex,
         barIndex: cursor.barIndex,
+        beatIndex: cursor.beatIndex,
+        guitarString: cursor.guitarString,
+        visibleTrackIndexes,
         isDirty,
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [score, scoreVersion, filePath, fileName, isDirty, cursor.trackIndex, cursor.barIndex, persistSessionNow]);
+  }, [
+    score,
+    scoreVersion,
+    filePath,
+    fileName,
+    isDirty,
+    cursor.trackIndex,
+    cursor.barIndex,
+    cursor.beatIndex,
+    cursor.guitarString,
+    visibleTrackIndexes,
+    persistSessionNow,
+  ]);
 
-  // Also flush session right before window closes
+  // Also flush exact score, cursor, and scroll position right before window closes
   useEffect(() => {
     const onBeforeUnload = () => {
       if (!sessionRestoredRef.current) return;
@@ -389,12 +581,26 @@ export const App: React.FC = () => {
         fileName,
         trackIndex: cursor.trackIndex,
         barIndex: cursor.barIndex,
+        beatIndex: cursor.beatIndex,
+        guitarString: cursor.guitarString,
+        visibleTrackIndexes,
         isDirty,
       });
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [score, filePath, fileName, isDirty, cursor.trackIndex, cursor.barIndex, persistSessionNow]);
+  }, [
+    score,
+    filePath,
+    fileName,
+    isDirty,
+    cursor.trackIndex,
+    cursor.barIndex,
+    cursor.beatIndex,
+    cursor.guitarString,
+    visibleTrackIndexes,
+    persistSessionNow,
+  ]);
 
   // Automatic Harmony & Melody Scale Analysis whenever score changes or melody track selector changes
   const harmonyAnalysis = useMemo(() => {
@@ -441,6 +647,7 @@ export const App: React.FC = () => {
             viewportRef.current?.loadSoundFontBytes(res.data);
             setSoundFontPreset('custom');
             setSoundFontLabel(res.fileName);
+            setCustomSoundFontPath(res.filePath);
             showToast(`已载入自定义音源：${res.fileName}`);
           }
         } else {
@@ -1071,10 +1278,12 @@ export const App: React.FC = () => {
       const lower = file.name.toLowerCase();
       if (/\.(sf2|sf3)$/i.test(lower)) {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        const resolvedSfPath = window.tabforge?.getPathForFile?.(file) || null;
         setSoundFontReady(false);
         viewportRef.current?.loadSoundFontBytes(bytes);
         setSoundFontPreset('custom');
         setSoundFontLabel(file.name);
+        setCustomSoundFontPath(resolvedSfPath);
         showToast(`已切换自定义高保真音源：${file.name}`);
         return;
       }
@@ -1888,7 +2097,11 @@ export const App: React.FC = () => {
             staveMode={staveMode}
             zoom={zoom}
             darkPaper={darkPaper}
-            initialSoundFontUrl="./soundfonts/GeneralUser-GS.sf2"
+            initialSoundFontUrl={
+              soundFontPreset === 'sonivox'
+                ? './alphatab/soundfont/sonivox.sf2'
+                : './soundfonts/GeneralUser-GS.sf2'
+            }
             loopBars={
               practice.enabled || (loopEnabled && rightDrawer === 'practice')
                 ? { start: practice.startBar, end: practice.endBar }
@@ -1896,6 +2109,23 @@ export const App: React.FC = () => {
             }
             onApiReady={(handle) => {
               viewportRef.current = handle;
+              // Apply restored playback preferences immediately to the alphaTab synth engine
+              handle.setPlaybackSpeed(playbackSpeed);
+              handle.setMetronomeVolume(metronomeEnabled ? 1 : 0);
+              handle.setCountInVolume(countInEnabled ? 1 : 0);
+              handle.setLooping(loopEnabled);
+              // If user previously imported a custom .sf2/.sf3 file, auto-reload it from disk
+              if (soundFontPreset === 'custom' && customSoundFontPath && window.tabforge?.readPath) {
+                void window.tabforge
+                  .readPath(customSoundFontPath)
+                  .then((sf) => {
+                    handle.loadSoundFontBytes(sf.data);
+                  })
+                  .catch(() => {
+                    setSoundFontPreset('generaluser');
+                    setSoundFontLabel('GeneralUser GS 高保真');
+                  });
+              }
             }}
             onSoundFontReady={(fallbackLabel) => {
               setSoundFontReady(true);

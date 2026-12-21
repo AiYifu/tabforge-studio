@@ -24,6 +24,11 @@ export interface LastSessionData {
   data: Uint8Array;
   trackIndex: number;
   barIndex: number;
+  beatIndex: number;
+  guitarString: number;
+  visibleTrackIndexes: number[];
+  scrollTop: number;
+  scrollLeft: number;
   isDirty: boolean;
   sourceExt: string;
 }
@@ -42,6 +47,11 @@ export interface TabForgeDesktopAPI {
     gpBytes: Uint8Array;
     trackIndex: number;
     barIndex: number;
+    beatIndex?: number;
+    guitarString?: number;
+    visibleTrackIndexes?: number[];
+    scrollTop?: number;
+    scrollLeft?: number;
     isDirty: boolean;
   }) => Promise<{ ok: boolean }>;
   loadLastSession?: () => Promise<LastSessionData | null>;

@@ -5,10 +5,12 @@ import {
   ipcMain,
   Menu,
   protocol,
+  screen,
   session,
   shell,
 } from 'electron';
 import * as fs from 'node:fs/promises';
+import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -133,12 +135,83 @@ function buildAppMenu(): void {
   Menu.setApplicationMenu(menu);
 }
 
+interface SavedWindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  isMaximized?: boolean;
+}
+
+function getWindowStatePath(): string {
+  return path.join(app.getPath('userData'), 'session', 'window-state.json');
+}
+
+function loadSavedWindowState(): SavedWindowState {
+  const defaults: SavedWindowState = { width: 1480, height: 920, isMaximized: false };
+  try {
+    const raw = fsSync.readFileSync(getWindowStatePath(), 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<SavedWindowState>;
+    const width = Math.max(1000, Number(parsed.width) || defaults.width);
+    const height = Math.max(660, Number(parsed.height) || defaults.height);
+    let x = typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? parsed.x : undefined;
+    let y = typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? parsed.y : undefined;
+
+    // Ensure saved coordinates are still visible on a currently attached monitor
+    if (x !== undefined && y !== undefined) {
+      const displays = screen.getAllDisplays();
+      const visible = displays.some((d) => {
+        const b = d.workArea;
+        return x! + 120 > b.x && x! < b.x + b.width - 80 && y! + 60 > b.y && y! < b.y + b.height - 60;
+      });
+      if (!visible) {
+        x = undefined;
+        y = undefined;
+      }
+    }
+    return { x, y, width, height, isMaximized: Boolean(parsed.isMaximized) };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveWindowStateSync(win: BrowserWindow): void {
+  try {
+    if (win.isDestroyed()) return;
+    const isMaximized = win.isMaximized();
+    const bounds = isMaximized ? win.getNormalBounds() : win.getBounds();
+    const filePath = getWindowStatePath();
+    fsSync.mkdirSync(path.dirname(filePath), { recursive: true });
+    fsSync.writeFileSync(
+      filePath,
+      JSON.stringify(
+        {
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height,
+          isMaximized,
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+  } catch {
+    // ignore
+  }
+}
+
 function createWindow(): void {
+  const winState = loadSavedWindowState();
+
   mainWindow = new BrowserWindow({
-    width: 1480,
-    height: 920,
-    minWidth: 1120,
-    minHeight: 700,
+    x: winState.x,
+    y: winState.y,
+    width: winState.width,
+    height: winState.height,
+    minWidth: 1020,
+    minHeight: 660,
     backgroundColor: '#161920',
     title: 'TabForge Studio — Guitar Tablature Workstation',
     webPreferences: {
@@ -148,6 +221,30 @@ function createWindow(): void {
       sandbox: false,
       webSecurity: true,
     },
+  });
+
+  if (winState.isMaximized) {
+    mainWindow.maximize();
+  }
+
+  let saveBoundsTimer: NodeJS.Timeout | null = null;
+  const scheduleSaveBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        saveWindowStateSync(mainWindow);
+      }
+    }, 300);
+  };
+  mainWindow.on('resize', scheduleSaveBounds);
+  mainWindow.on('move', scheduleSaveBounds);
+  mainWindow.on('maximize', scheduleSaveBounds);
+  mainWindow.on('unmaximize', scheduleSaveBounds);
+  mainWindow.on('close', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      saveWindowStateSync(mainWindow);
+    }
   });
 
   // Allow microphone permission for live guitar tuner & practice pitch check
@@ -372,6 +469,11 @@ function registerIpcHandlers(): void {
         gpBytes: Uint8Array;
         trackIndex: number;
         barIndex: number;
+        beatIndex?: number;
+        guitarString?: number;
+        visibleTrackIndexes?: number[];
+        scrollTop?: number;
+        scrollLeft?: number;
         isDirty: boolean;
       }
     ) => {
@@ -387,6 +489,11 @@ function registerIpcHandlers(): void {
               fileName: payload.fileName,
               trackIndex: payload.trackIndex,
               barIndex: payload.barIndex,
+              beatIndex: payload.beatIndex ?? 0,
+              guitarString: payload.guitarString ?? 6,
+              visibleTrackIndexes: payload.visibleTrackIndexes ?? [0],
+              scrollTop: payload.scrollTop ?? 0,
+              scrollLeft: payload.scrollLeft ?? 0,
               isDirty: payload.isDirty,
               savedAt: Date.now(),
             },
@@ -411,7 +518,22 @@ function registerIpcHandlers(): void {
         fileName?: string;
         trackIndex?: number;
         barIndex?: number;
+        beatIndex?: number;
+        guitarString?: number;
+        visibleTrackIndexes?: number[];
+        scrollTop?: number;
+        scrollLeft?: number;
         isDirty?: boolean;
+      };
+
+      const commonMeta = {
+        trackIndex: meta.trackIndex ?? 0,
+        barIndex: meta.barIndex ?? 0,
+        beatIndex: meta.beatIndex ?? 0,
+        guitarString: meta.guitarString ?? 6,
+        visibleTrackIndexes: meta.visibleTrackIndexes ?? [0],
+        scrollTop: meta.scrollTop ?? 0,
+        scrollLeft: meta.scrollLeft ?? 0,
       };
 
       // If clean and original file still exists on disk, prefer original bytes; otherwise restore lossless .gp snapshot
@@ -419,11 +541,10 @@ function registerIpcHandlers(): void {
         try {
           const origBuf = await fs.readFile(meta.filePath);
           return {
+            ...commonMeta,
             filePath: meta.filePath,
             fileName: meta.fileName || path.basename(meta.filePath),
             data: new Uint8Array(origBuf),
-            trackIndex: meta.trackIndex ?? 0,
-            barIndex: meta.barIndex ?? 0,
             isDirty: false,
             sourceExt: path.extname(meta.filePath).toLowerCase(),
           };
@@ -434,11 +555,10 @@ function registerIpcHandlers(): void {
 
       const snapBuf = await fs.readFile(path.join(sessionDir, 'last-score.gp'));
       return {
+        ...commonMeta,
         filePath: meta.filePath ?? null,
         fileName: meta.fileName || '上次未保存谱子.gp',
         data: new Uint8Array(snapBuf),
-        trackIndex: meta.trackIndex ?? 0,
-        barIndex: meta.barIndex ?? 0,
         isDirty: Boolean(meta.isDirty),
         sourceExt: '.gp',
       };

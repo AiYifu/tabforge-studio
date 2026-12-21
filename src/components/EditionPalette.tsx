@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import * as alphaTab from '@coderline/alphatab';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { CHORD_PRESETS, ChordPreset } from '../music/guitarTheory';
 
 export interface ActiveBeatInspector {
@@ -80,15 +81,17 @@ const DYNAMICS: Array<{ value: alphaTab.model.DynamicValue; label: string }> = [
 export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
   const { active } = props;
   const [chordCat, setChordCat] = useState<'major' | 'minor' | 'seventh' | 'power'>('major');
-  const [showChords, setShowChords] = useState(false);
+  const [openChords, setOpenChords] = useState(false);
+  const [openDynamics, setOpenDynamics] = useState(false);
+  const [openBars, setOpenBars] = useState(true);
 
   return (
     <aside className="left-palette" aria-label="制谱工具面板">
-      {/* 1. Note Durations */}
+      {/* 1. Note Durations (Always visible — highest frequency) */}
       <div className="palette-section">
         <div className="palette-heading">
           <span>音符时值</span>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10 }}>+ / -</span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>+ / -</span>
         </div>
         <div className="palette-grid">
           {DURATIONS.map((d) => (
@@ -97,7 +100,7 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
               className={`pal-btn ${active.duration === d.value ? 'active' : ''}`}
               title={d.label}
               onClick={() => props.onSetDuration(d.value)}
-              style={{ fontSize: d.symbol.length > 2 ? 11 : 15 }}
+              style={{ fontSize: d.symbol.length > 2 ? 'var(--fs-xs)' : 15 }}
             >
               {d.symbol}
             </button>
@@ -110,7 +113,6 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
             onClick={props.onCycleDots}
           >
             {active.dots === 2 ? '..' : '•'}
-            <span className="kbd-hint">.</span>
           </button>
           <button
             className={`pal-btn ${active.isTriplet ? 'active' : ''}`}
@@ -118,7 +120,6 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
             onClick={props.onToggleTriplet}
           >
             3:2
-            <span className="kbd-hint">T</span>
           </button>
           <button
             className={`pal-btn ${active.isRest ? 'active' : ''}`}
@@ -126,7 +127,6 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
             onClick={props.onToggleRest}
           >
             休止
-            <span className="kbd-hint">R</span>
           </button>
           <button
             className={`pal-btn ${active.isTie ? 'active' : ''}`}
@@ -134,124 +134,158 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
             onClick={props.onToggleTie}
           >
             连音
-            <span className="kbd-hint">L</span>
           </button>
         </div>
       </div>
 
-      {/* 2. Guitar Techniques */}
+      {/* 2. Core Guitar Techniques */}
       <div className="palette-section">
         <div className="palette-heading">
-          <span>吉他演奏技巧</span>
+          <span>常用技巧</span>
         </div>
         <div className="palette-grid cols-2">
           <button
             className={`pal-btn ${active.isHammerPull ? 'active' : ''}`}
-            title="击弦 / 勾弦 Hammer-On / Pull-Off (H)"
+            title="击弦 / 勾弦 (H)"
             onClick={props.onToggleHammerPull}
           >
             击勾 H/P
-            <span className="kbd-hint">H</span>
           </button>
           <button
             className={`pal-btn ${active.slideOut !== alphaTab.model.SlideOutType.None ? 'active' : ''}`}
-            title="滑音循环切换：连滑 / 移滑 / 上滑 / 下滑 (S)"
+            title="滑音 (S)"
             onClick={props.onCycleSlide}
           >
-            滑音 Slide
-            <span className="kbd-hint">S</span>
+            滑音
           </button>
           <button
             className={`pal-btn ${active.hasBend ? 'active' : ''}`}
-            title="推弦循环：半音 / 全音 / 推放 / 取消 (B)"
+            title="推弦 (B)"
             onClick={props.onCycleBend}
           >
-            推弦 Bend
-            <span className="kbd-hint">B</span>
+            推弦
           </button>
           <button
             className={`pal-btn ${active.isPalmMute ? 'active' : ''}`}
-            title="右手制音 / 闷音 Palm Mute (P)"
+            title="闷音 Palm Mute (P)"
             onClick={props.onTogglePalmMute}
           >
-            闷音 P.M.
-            <span className="kbd-hint">P</span>
+            闷音 PM
           </button>
           <button
             className={`pal-btn ${active.vibrato !== alphaTab.model.VibratoType.None ? 'active' : ''}`}
-            title="揉弦 / 颤音 Vibrato (V)"
+            title="颤音 Vibrato (V)"
             onClick={props.onToggleVibrato}
           >
-            颤音 Vib
-            <span className="kbd-hint">V</span>
+            颤音
           </button>
           <button
             className={`pal-btn ${active.harmonic !== alphaTab.model.HarmonicType.None ? 'active' : ''}`}
-            title="泛音循环：自然 / 人工 / 捏泛音 (N)"
+            title="泛音 (N)"
             onClick={props.onCycleHarmonic}
           >
-            泛音 Harm
-            <span className="kbd-hint">N</span>
+            泛音
           </button>
           <button
             className={`pal-btn ${active.isDead ? 'active' : ''}`}
-            title="闷击死音 Dead Note X (X)"
+            title="死音 X (X)"
             onClick={props.onToggleDeadNote}
           >
             死音 X
-            <span className="kbd-hint">X</span>
-          </button>
-          <button
-            className={`pal-btn ${active.isLetRing ? 'active' : ''}`}
-            title="保持余音 Let Ring (I)"
-            onClick={props.onToggleLetRing}
-          >
-            余音 Ring
-            <span className="kbd-hint">I</span>
           </button>
           <button
             className={`pal-btn ${active.brush !== alphaTab.model.BrushType.None ? 'active' : ''}`}
-            title="扫弦 / 琶音循环 (A)"
+            title="扫弦 / 琶音 (A)"
             onClick={props.onCycleBrush}
           >
-            扫弦/琶音
-            <span className="kbd-hint">A</span>
-          </button>
-          <button
-            className={`pal-btn ${active.accent !== alphaTab.model.AccentuationType.None ? 'active' : ''}`}
-            title="重音 / 强重音"
-            onClick={props.onCycleAccent}
-          >
-            重音 &gt;
-          </button>
-          <button
-            className={`pal-btn ${active.isGhost ? 'active' : ''}`}
-            title="幽灵音 Ghost Note (G)"
-            onClick={props.onToggleGhostNote}
-          >
-            幽灵音 (n)
-            <span className="kbd-hint">G</span>
-          </button>
-          <button
-            className={`pal-btn ${showChords ? 'active' : ''}`}
-            title="快速插入常用和弦指法与和弦图"
-            onClick={() => setShowChords((v) => !v)}
-          >
-            和弦库 {showChords ? '▴' : '▾'}
+            扫弦
           </button>
         </div>
+      </div>
 
-        {showChords && (
-          <div className="panel-block" style={{ padding: 6, gap: 6 }}>
+      {/* 3. Collapsible Bar & Measure Section */}
+      <div className="palette-section">
+        <button
+          className="palette-collapse-btn"
+          onClick={() => setOpenBars((v) => !v)}
+        >
+          <span>小节与反复</span>
+          {openBars ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </button>
+        {openBars && (
+          <>
+            <div className="palette-grid cols-2">
+              <button className="pal-btn" title="在当前拍后插入新拍 (Insert)" onClick={props.onInsertBeat}>
+                + 插拍
+              </button>
+              <button className="pal-btn" title="删除当前拍" onClick={props.onDeleteBeat}>
+                - 删拍
+              </button>
+              <button className="pal-btn" title="在当前小节后插入新小节" onClick={props.onInsertBar}>
+                + 新小节
+              </button>
+              <button className="pal-btn" title="删除当前小节" onClick={props.onDeleteBar}>
+                - 删小节
+              </button>
+              <button
+                className={`pal-btn ${active.isRepeatStart ? 'active' : ''}`}
+                title="反复记号起点"
+                onClick={props.onToggleRepeatStart}
+              >
+                反复 |:
+              </button>
+              <button
+                className={`pal-btn ${active.repeatCount > 1 ? 'active' : ''}`}
+                title="反复记号终点"
+                onClick={props.onCycleRepeatEnd}
+              >
+                {active.repeatCount > 1 ? `:| ${active.repeatCount}x` : '反复 :|'}
+              </button>
+            </div>
+            <div className="palette-grid cols-4" style={{ marginTop: 2 }}>
+              {[
+                [4, 4],
+                [3, 4],
+                [6, 8],
+                [5, 4],
+              ].map(([n, d]) => {
+                const isCur = active.timeSigNum === n && active.timeSigDen === d;
+                return (
+                  <button
+                    key={`${n}/${d}`}
+                    className={`pal-btn tabular-nums ${isCur ? 'active' : ''}`}
+                    title={`将当前小节设为 ${n}/${d} 拍`}
+                    onClick={() => props.onSetTimeSig(n, d)}
+                  >
+                    {n}/{d}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 4. Collapsible Chord Library */}
+      <div className="palette-section">
+        <button
+          className="palette-collapse-btn"
+          onClick={() => setOpenChords((v) => !v)}
+        >
+          <span>快速插入和弦</span>
+          {openChords ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </button>
+        {openChords && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <div style={{ display: 'flex', gap: 3 }}>
               {(['major', 'minor', 'seventh', 'power'] as const).map((cat) => (
                 <button
                   key={cat}
                   className={`pal-btn ${chordCat === cat ? 'active' : ''}`}
-                  style={{ flex: 1, height: 22, fontSize: 10 }}
+                  style={{ flex: 1, minHeight: 22 }}
                   onClick={() => setChordCat(cat)}
                 >
-                  {cat === 'major' ? '大' : cat === 'minor' ? '小' : cat === 'seventh' ? '七' : '强力'}
+                  {cat === 'major' ? '大' : cat === 'minor' ? '小' : cat === 'seventh' ? '七' : '5'}
                 </button>
               ))}
             </div>
@@ -260,7 +294,7 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
                 <button
                   key={ch.name}
                   className="pal-btn"
-                  style={{ height: 24, fontSize: 11 }}
+                  style={{ minHeight: 24 }}
                   title={`填入 ${ch.name} 和弦`}
                   onClick={() => props.onApplyChord(ch)}
                 >
@@ -272,96 +306,65 @@ export const EditionPalette: React.FC<EditionPaletteProps> = (props) => {
         )}
       </div>
 
-      {/* 3. Dynamics */}
+      {/* 5. Collapsible Dynamics & Extra Articulations */}
       <div className="palette-section">
-        <div className="palette-heading">
-          <span>力度 Dynamics</span>
-        </div>
-        <div className="palette-grid cols-4">
-          {DYNAMICS.map((dyn) => (
-            <button
-              key={dyn.value}
-              className={`pal-btn ${active.dynamic === dyn.value ? 'active' : ''}`}
-              style={{ height: 24, fontStyle: 'italic', fontFamily: 'Georgia, serif' }}
-              onClick={() => props.onSetDynamic(dyn.value)}
-            >
-              {dyn.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 4. Measure & Structure */}
-      <div className="palette-section">
-        <div className="palette-heading">
-          <span>小节与结构</span>
-        </div>
-        <div className="palette-grid cols-2">
-          <button className="pal-btn" title="在当前拍后插入新拍 (Insert)" onClick={props.onInsertBeat}>
-            + 插入拍
-          </button>
-          <button className="pal-btn" title="删除当前拍" onClick={props.onDeleteBeat}>
-            - 删除拍
-          </button>
-          <button className="pal-btn" title="在当前小节后插入新小节" onClick={props.onInsertBar}>
-            + 新小节
-          </button>
-          <button className="pal-btn" title="删除当前小节" onClick={props.onDeleteBar}>
-            - 删小节
-          </button>
-          <button
-            className={`pal-btn ${active.isRepeatStart ? 'active' : ''}`}
-            title="反复记号起点"
-            onClick={props.onToggleRepeatStart}
-          >
-            反复 |:
-          </button>
-          <button
-            className={`pal-btn ${active.repeatCount > 1 ? 'active' : ''}`}
-            title="反复记号终点（循环切换 2x/3x/4x/关）"
-            onClick={props.onCycleRepeatEnd}
-          >
-            {active.repeatCount > 1 ? `:| ${active.repeatCount}x` : '反复 :|'}
-          </button>
-        </div>
-
-        {/* Quick Time Signatures */}
-        <div className="palette-grid cols-4" style={{ marginTop: 2 }}>
-          {[
-            [4, 4],
-            [3, 4],
-            [6, 8],
-            [5, 4],
-          ].map(([n, d]) => {
-            const isCur = active.timeSigNum === n && active.timeSigDen === d;
-            return (
+        <button
+          className="palette-collapse-btn"
+          onClick={() => setOpenDynamics((v) => !v)}
+        >
+          <span>力度与进阶记号</span>
+          {openDynamics ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        </button>
+        {openDynamics && (
+          <>
+            <div className="palette-grid cols-4">
+              {DYNAMICS.map((dyn) => (
+                <button
+                  key={dyn.value}
+                  className={`pal-btn ${active.dynamic === dyn.value ? 'active' : ''}`}
+                  style={{ minHeight: 24, fontStyle: 'italic', fontFamily: 'Georgia, serif' }}
+                  onClick={() => props.onSetDynamic(dyn.value)}
+                >
+                  {dyn.label}
+                </button>
+              ))}
+            </div>
+            <div className="palette-grid cols-2" style={{ marginTop: 2 }}>
               <button
-                key={`${n}/${d}`}
-                className={`pal-btn tabular-nums ${isCur ? 'active' : ''}`}
-                style={{ height: 24 }}
-                title={`将当前小节设为 ${n}/${d} 拍`}
-                onClick={() => props.onSetTimeSig(n, d)}
+                className={`pal-btn ${active.isLetRing ? 'active' : ''}`}
+                title="保持余音 Let Ring (I)"
+                onClick={props.onToggleLetRing}
               >
-                {n}/{d}
+                余音 Ring
               </button>
-            );
-          })}
-        </div>
-
-        {/* Quick Section Labels */}
-        <div className="palette-grid cols-2" style={{ marginTop: 2 }}>
-          {['Intro', 'Verse', 'Chorus', 'Solo'].map((sec) => (
-            <button
-              key={sec}
-              className={`pal-btn ${active.sectionText === sec ? 'active' : ''}`}
-              style={{ height: 24, fontSize: 11 }}
-              title={`切换段落标记 ${sec}`}
-              onClick={() => props.onSetSection(active.sectionText === sec ? '' : sec)}
-            >
-              {sec}
-            </button>
-          ))}
-        </div>
+              <button
+                className={`pal-btn ${active.accent !== alphaTab.model.AccentuationType.None ? 'active' : ''}`}
+                title="重音 / 强重音"
+                onClick={props.onCycleAccent}
+              >
+                重音 &gt;
+              </button>
+              <button
+                className={`pal-btn ${active.isGhost ? 'active' : ''}`}
+                title="幽灵音 Ghost Note (G)"
+                onClick={props.onToggleGhostNote}
+              >
+                幽灵音
+              </button>
+              <button
+                className={`pal-btn ${active.sectionText ? 'active' : ''}`}
+                title="循环切换段落名"
+                onClick={() => {
+                  const seq = ['', 'Intro', 'Verse', 'Chorus', 'Solo'];
+                  const next = seq[(seq.indexOf(active.sectionText) + 1) % seq.length];
+                  props.onSetSection(next);
+                }}
+              >
+                {active.sectionText || '段落名'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </aside>
   );

@@ -23,6 +23,7 @@ export interface SaveFileResult {
 const electronApi = {
   openScore: (): Promise<OpenedFileResult | null> => ipcRenderer.invoke('dialog:openScore'),
   openAudio: (): Promise<OpenedFileResult | null> => ipcRenderer.invoke('dialog:openAudio'),
+  openSoundFont: (): Promise<OpenedFileResult | null> => ipcRenderer.invoke('dialog:openSoundFont'),
   readPath: (filePath: string): Promise<OpenedFileResult> =>
     ipcRenderer.invoke('file:readPath', filePath),
   saveBytes: (payload: SaveBytesRequest): Promise<SaveFileResult> =>

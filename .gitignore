@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-electron/
 public/alphatab/
+public/soundfonts/*.sf2
+public/soundfonts/*.sf3
 release/
 *.log
 .DS_Store

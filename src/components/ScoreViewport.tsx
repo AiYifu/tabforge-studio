@@ -21,6 +21,8 @@ export interface ScoreViewportHandle {
   changeTrackMute: (trackIndex: number, mute: boolean) => void;
   changeTrackSolo: (trackIndex: number, solo: boolean) => void;
   changeTrackVolume: (trackIndex: number, volumeRatio: number) => void;
+  loadSoundFontUrl: (url: string) => Promise<boolean>;
+  loadSoundFontBytes: (bytes: Uint8Array) => void;
   focusCanvas: () => void;
 }
 
@@ -35,8 +37,9 @@ export interface ScoreViewportProps {
   zoom: number;
   darkPaper: boolean;
   loopBars: { start: number; end: number } | null;
+  initialSoundFontUrl: string;
   onApiReady: (handle: ScoreViewportHandle) => void;
-  onSoundFontReady: () => void;
+  onSoundFontReady: (label?: string) => void;
   onPlayerStateChanged: (playing: boolean) => void;
   onPlayerPositionChanged: (info: {
     currentTime: number;
@@ -238,7 +241,7 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
     settings.player.enableCursor = true;
     settings.player.enableAnimatedBeatCursor = true;
     settings.player.enableUserInteraction = true;
-    settings.player.soundFont = './alphatab/soundfont/sonivox.sf2';
+    settings.player.soundFont = null; // Loaded asynchronously below with automatic HD -> fallback
     settings.player.scrollElement = scrollEl;
     settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
     settings.player.scrollOffsetY = -20;
@@ -249,6 +252,30 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
     api.soundFontLoaded.on(() => {
       props.onSoundFontReady();
     });
+
+    const loadSfFromUrl = async (url: string): Promise<boolean> => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return false;
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength < 1024) return false;
+        api.loadSoundFont(new Uint8Array(buf), false);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Load preferred HD GeneralUser-GS SoundFont first; fall back to bundled sonivox.sf2 if missing
+    void (async () => {
+      const ok = await loadSfFromUrl(props.initialSoundFontUrl);
+      if (!ok) {
+        const fallbackOk = await loadSfFromUrl('./alphatab/soundfont/sonivox.sf2');
+        if (fallbackOk) {
+          props.onSoundFontReady('Sonivox (内置轻量)');
+        }
+      }
+    })();
 
     api.playerStateChanged.on((e) => {
       props.onPlayerStateChanged(e.state === alphaTab.synth.PlayerState.Playing);
@@ -330,6 +357,10 @@ export const ScoreViewport: React.FC<ScoreViewportProps> = (props) => {
       changeTrackVolume: (trackIndex, volumeRatio) => {
         const t = api.score?.tracks[trackIndex];
         if (t) api.changeTrackVolume([t], volumeRatio);
+      },
+      loadSoundFontUrl: async (url: string) => loadSfFromUrl(url),
+      loadSoundFontBytes: (bytes: Uint8Array) => {
+        api.loadSoundFont(bytes, false);
       },
       focusCanvas: () => {
         scrollHostRef.current?.focus();

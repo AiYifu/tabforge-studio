@@ -1023,3 +1023,154 @@ export function analyzeScoreHarmonyAndScales(
     totalAnalyzedNotes: allNotes.length,
   };
 }
+
+export interface ScoreTheoryOverlayOptions {
+  showChords: boolean;
+  showRoman: boolean;
+  showScales: boolean;
+  perBarChordScales?: boolean;
+}
+
+/**
+ * Determine the recommended guitar chord-scale label for a single chord segment within the song key.
+ */
+function inferChordScaleLabel(
+  seg: ChordSegment,
+  key: KeyCandidate,
+  topMelodyScale: ScaleMatch | undefined
+): string {
+  if (seg.rootPc < 0) return '';
+  const rootName = pcToName(seg.rootPc, key.useFlats);
+  // If chord is diatonic to the song key, prefer the main melody/key scale on tonic or modal mode name
+  if (seg.harmonicFunction !== 'Borrowed') {
+    if (topMelodyScale) return topMelodyScale.labelZh;
+    return `${pcToName(key.rootPc, key.useFlats)} ${key.mode === 'major' ? '自然大调' : '自然小调'}`;
+  }
+  // Borrowed / out-of-key chord -> suggest chord-specific guitar scale
+  if (seg.quality === '7') return `${rootName} 混合利底亚`;
+  if (seg.quality === 'm' || seg.quality === 'm7') return `${rootName} 多利亚`;
+  if (seg.quality === 'dim' || seg.quality === 'm7b5') return `${rootName} 洛克里亚`;
+  return `${rootName} 利底亚`;
+}
+
+/**
+ * Non-destructively annotates a cloned Score with detected chord symbols and scale markings
+ * directly onto the sheet music beats so they render natively in alphaTab and export to PDF.
+ */
+export function applyTheoryAnnotationsToScore(
+  sourceScore: alphaTab.model.Score,
+  analysis: ScoreHarmonyAnalysis,
+  options: ScoreTheoryOverlayOptions,
+  cloneFn: (s: alphaTab.model.Score) => alphaTab.model.Score,
+  finishFn: (s: alphaTab.model.Score) => alphaTab.model.Score
+): alphaTab.model.Score {
+  if (
+    (!options.showChords && !options.showScales) ||
+    analysis.totalAnalyzedNotes === 0
+  ) {
+    return sourceScore;
+  }
+
+  const annotated = cloneFn(sourceScore);
+  const topScale = analysis.melodyScales[0] ?? analysis.allTrackScales[0];
+  const secondaryScale = analysis.melodyScales.find(
+    (s) => topScale && s.scale.id !== topScale.scale.id && s.coveragePct >= 90
+  );
+
+  // Group chord segments by bar index
+  const segsByBar = new Map<number, ChordSegment[]>();
+  for (const seg of analysis.chords) {
+    if (seg.symbol === 'N.C.') continue;
+    const arr = segsByBar.get(seg.barIndex) ?? [];
+    arr.push(seg);
+    segsByBar.set(seg.barIndex, arr);
+  }
+
+  // Apply to every pitched track so whichever track the user views shows chords & scales on the sheet
+  for (const track of annotated.tracks) {
+    const staff = track.staves[0];
+    if (!staff || staff.isPercussion) continue;
+
+    let lastChordLabel = '';
+    let lastScaleText = '';
+
+    staff.bars.forEach((bar, barIdx) => {
+      const voice = bar.voices[0];
+      if (!voice || voice.beats.length === 0) return;
+
+      const mb = annotated.masterBars[barIdx];
+      const isSectionBoundary = barIdx === 0 || Boolean(mb?.section?.text);
+      const barSegs = segsByBar.get(barIdx) ?? [];
+
+      // 1. Place Chord Symbols above exact beats
+      if (options.showChords && barSegs.length > 0) {
+        for (const seg of barSegs) {
+          let targetBeatIdx = 0;
+          if (seg.isHalfBar && seg.halfIndex === 1 && voice.beats.length > 1) {
+            targetBeatIdx = Math.floor(voice.beats.length / 2);
+          }
+          const beat = voice.beats[targetBeatIdx];
+          if (!beat) continue;
+
+          // Respect existing author chord annotation
+          if (beat.hasChord && beat.chord?.name) {
+            lastChordLabel = beat.chord.name;
+            continue;
+          }
+
+          const chordLabel =
+            options.showRoman && seg.roman && seg.roman !== '-'
+              ? `${seg.symbol} (${seg.roman})`
+              : seg.symbol;
+
+          // Show on chord change or section start (clean published-tab feel)
+          if (chordLabel !== lastChordLabel || isSectionBoundary || seg.isHalfBar) {
+            const chordId = `tf_auto_${seg.symbol}_${seg.roman}`.replace(/[^a-zA-Z0-9_]/g, '_');
+            if (!staff.hasChord(chordId)) {
+              const chord = new alphaTab.model.Chord();
+              chord.name = chordLabel;
+              chord.showName = true;
+              chord.showDiagram = false;
+              chord.showFingering = false;
+              staff.addChord(chordId, chord);
+            }
+            beat.chordId = chordId;
+            lastChordLabel = chordLabel;
+          }
+        }
+      }
+
+      // 2. Place Scale Markings directly above corresponding bar/section positions
+      if (options.showScales && topScale) {
+        const firstBeat = voice.beats[0];
+        if (!firstBeat) return;
+
+        // Avoid overwriting user custom lyrics/text
+        if (firstBeat.text && firstBeat.text.trim().length > 0) return;
+
+        const mainSeg = barSegs[0];
+        if (barIdx === 0) {
+          firstBeat.text = `音阶: ${topScale.labelZh} (${topScale.noteNames.join(' ')})`;
+          lastScaleText = topScale.labelZh;
+        } else if (mainSeg && mainSeg.harmonicFunction === 'Borrowed') {
+          const borrowedScale = inferChordScaleLabel(mainSeg, analysis.key, topScale);
+          if (borrowedScale && borrowedScale !== lastScaleText) {
+            firstBeat.text = `↳ ${borrowedScale}`;
+            lastScaleText = borrowedScale;
+          }
+        } else if (isSectionBoundary) {
+          firstBeat.text = `音阶: ${topScale.labelZh}`;
+          lastScaleText = topScale.labelZh;
+        } else if (options.perBarChordScales && mainSeg) {
+          const barScale = inferChordScaleLabel(mainSeg, analysis.key, topScale);
+          if (barScale && barScale !== lastScaleText) {
+            firstBeat.text = `↳ ${barScale}`;
+            lastScaleText = barScale;
+          }
+        }
+      }
+    });
+  }
+
+  return finishFn(annotated);
+}

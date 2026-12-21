@@ -4,6 +4,7 @@ import {
   addTrackToScore,
   applyChordPreset,
   clampCursor,
+  cloneScore,
   computeBarCapacity,
   CopiedBeatData,
   createBlankScore,
@@ -24,6 +25,7 @@ import {
   exportScoreToGp5Bytes,
   exportScoreToMidi,
   extractBeatData,
+  finishScore,
   getBeatAtCursor,
   getNoteAtCursor,
   getTrackStringCount,
@@ -55,7 +57,13 @@ import {
   updateTrackProperties,
 } from './score/scoreEngine';
 import { ChordPreset, InstrumentPreset, midiToNoteName } from './music/guitarTheory';
-import { analyzeScoreHarmonyAndScales, ScaleMatch } from './music/harmonyAnalyzer';
+import {
+  analyzeScoreHarmonyAndScales,
+  applyTheoryAnnotationsToScore,
+  ScaleMatch,
+  ScoreTheoryOverlayOptions,
+} from './music/harmonyAnalyzer';
+import { Moon, Music, Sparkles, Sun, Upload } from 'lucide-react';
 import { TopTransportBar } from './components/TopTransportBar';
 import { ActiveBeatInspector, EditionPalette } from './components/EditionPalette';
 import { ScoreViewport, ScoreViewportHandle } from './components/ScoreViewport';
@@ -110,6 +118,8 @@ export const App: React.FC = () => {
   // Playback & alphaTab state
   const viewportRef = useRef<ScoreViewportHandle | null>(null);
   const [soundFontReady, setSoundFontReady] = useState(false);
+  const [soundFontPreset, setSoundFontPreset] = useState<'generaluser' | 'sonivox' | 'custom'>('generaluser');
+  const [soundFontLabel, setSoundFontLabel] = useState<string>('GeneralUser GS 高保真');
   const [isPlaying, setIsPlaying] = useState(false);
   const [timeInfo, setTimeInfo] = useState({ currentTime: 0, endTime: 0, currentTick: 0, endTick: 0 });
   const [playedBeat, setPlayedBeat] = useState<alphaTab.model.Beat | null>(null);
@@ -122,7 +132,7 @@ export const App: React.FC = () => {
   const [visibleTrackIndexes, setVisibleTrackIndexes] = useState<number[]>([0]);
   const [mixState, setMixState] = useState<Record<number, TrackMixState>>({});
 
-  // Layout & panels
+  // Layout & panels (cleaner default so sheet music owns the stage)
   const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>('page');
   const [staveMode, setStaveMode] = useState<'both' | 'tabOnly'>('both');
   const [zoom, setZoom] = useState<number>(1.0);
@@ -136,16 +146,24 @@ export const App: React.FC = () => {
     return 1.0;
   });
   const [darkPaper, setDarkPaper] = useState<boolean>(false);
+  const [showLeftPalette, setShowLeftPalette] = useState<boolean>(true);
   const [showFretboard, setShowFretboard] = useState<boolean>(true);
   const [showMixer, setShowMixer] = useState<boolean>(true);
+  const [showBottomDock, setShowBottomDock] = useState<boolean>(true);
   const [bottomTab, setBottomTab] = useState<'fretboard' | 'mixer' | 'both'>('fretboard');
   const [rightDrawer, setRightDrawer] = useState<'none' | 'practice' | 'harmony' | 'inspector'>(
     'harmony'
   );
 
-  // Automatic Music Theory (Harmony & Melody Scale) state
+  // Automatic Music Theory (Harmony & Melody Scale) & On-Sheet Annotation Controls
   const [melodyTrackOverride, setMelodyTrackOverride] = useState<number | 'auto'>('auto');
   const [scaleOverlay, setScaleOverlay] = useState<FretboardScaleOverlay | null>(null);
+  const [theoryOverlay, setTheoryOverlay] = useState<ScoreTheoryOverlayOptions>({
+    showChords: true,
+    showRoman: true,
+    showScales: true,
+  });
+  const sfFileInputRef = useRef<HTMLInputElement>(null);
 
   // Modals, drag-and-drop & toast
   const [audioModalOpen, setAudioModalOpen] = useState(false);
@@ -192,13 +210,79 @@ export const App: React.FC = () => {
 
   // Automatic Harmony & Melody Scale Analysis whenever score changes or melody track selector changes
   const harmonyAnalysis = useMemo(() => {
-    // Depend on scoreVersion so edits trigger re-analysis cleanly
     void scoreVersion;
     return analyzeScoreHarmonyAndScales(
       score,
       melodyTrackOverride === 'auto' ? undefined : melodyTrackOverride
     );
   }, [score, scoreVersion, melodyTrackOverride]);
+
+  // Non-destructive annotated score for direct on-sheet chord & scale rendering
+  const displayScore = useMemo(() => {
+    void scoreVersion;
+    try {
+      return applyTheoryAnnotationsToScore(
+        score,
+        harmonyAnalysis,
+        theoryOverlay,
+        cloneScore,
+        finishScore
+      );
+    } catch {
+      return score;
+    }
+  }, [score, scoreVersion, harmonyAnalysis, theoryOverlay]);
+
+  // Monotonic render trigger combining score edits + on-sheet overlay toggles
+  const renderRevision = useMemo(
+    () =>
+      scoreVersion * 10 +
+      (theoryOverlay.showChords ? 1 : 0) +
+      (theoryOverlay.showRoman ? 2 : 0) +
+      (theoryOverlay.showScales ? 4 : 0),
+    [scoreVersion, theoryOverlay]
+  );
+
+  const handleSwitchSoundFont = useCallback(
+    async (choice: 'generaluser' | 'sonivox' | 'custom') => {
+      if (choice === 'custom') {
+        if (window.tabforge?.openSoundFont) {
+          const res = await window.tabforge.openSoundFont();
+          if (res) {
+            setSoundFontReady(false);
+            viewportRef.current?.loadSoundFontBytes(res.data);
+            setSoundFontPreset('custom');
+            setSoundFontLabel(res.fileName);
+            showToast(`已载入自定义音源：${res.fileName}`);
+          }
+        } else {
+          sfFileInputRef.current?.click();
+        }
+        return;
+      }
+      const url =
+        choice === 'generaluser'
+          ? './soundfonts/GeneralUser-GS.sf2'
+          : './alphatab/soundfont/sonivox.sf2';
+      setSoundFontReady(false);
+      const ok = await viewportRef.current?.loadSoundFontUrl(url);
+      if (ok) {
+        setSoundFontPreset(choice);
+        setSoundFontLabel(
+          choice === 'generaluser' ? 'GeneralUser GS 高保真' : 'Sonivox 轻量'
+        );
+        showToast(
+          choice === 'generaluser'
+            ? '已切换至 GeneralUser GS 高保真音源 (32MB)'
+            : '已切换至 Sonivox 轻量音源'
+        );
+      } else {
+        showToast('未找到 GeneralUser-GS.sf2，已保持内置音源');
+        setSoundFontReady(true);
+      }
+    },
+    [showToast]
+  );
 
   // Sync window title in Electron
   useEffect(() => {
@@ -787,6 +871,15 @@ export const App: React.FC = () => {
   const handleDroppedFile = useCallback(
     async (file: File) => {
       const lower = file.name.toLowerCase();
+      if (/\.(sf2|sf3)$/i.test(lower)) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        setSoundFontReady(false);
+        viewportRef.current?.loadSoundFontBytes(bytes);
+        setSoundFontPreset('custom');
+        setSoundFontLabel(file.name);
+        showToast(`已切换自定义高保真音源：${file.name}`);
+        return;
+      }
       const isAudio = /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i.test(lower);
       if (isAudio) {
         const buffer = await file.arrayBuffer();
@@ -1154,11 +1247,11 @@ export const App: React.FC = () => {
 
   const displayBarNumber =
     isPlaying && playedBeat ? playedBeat.voice.bar.index + 1 : cursor.barIndex + 1;
-  const activeBottomDockVisible = showFretboard || showMixer;
+  const activeBottomDockVisible = showBottomDock && (showFretboard || showMixer);
 
   return (
     <div className="app-shell">
-      {/* Hidden browser file fallback */}
+      {/* Hidden browser file fallbacks */}
       <input
         ref={browserFileInputRef}
         type="file"
@@ -1173,11 +1266,27 @@ export const App: React.FC = () => {
           e.target.value = '';
         }}
       />
+      <input
+        ref={sfFileInputRef}
+        type="file"
+        accept=".sf2,.sf3"
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            const bytes = new Uint8Array(await f.arrayBuffer());
+            setSoundFontReady(false);
+            viewportRef.current?.loadSoundFontBytes(bytes);
+            setSoundFontPreset('custom');
+            setSoundFontLabel(f.name);
+            showToast(`已载入自定义音源：${f.name}`);
+          }
+          e.target.value = '';
+        }}
+      />
 
-      {/* Top Transport & Action Bar */}
+      {/* Top Transport & Action Bar (Decluttered 3-Zone Header) */}
       <TopTransportBar
-        title={score.title || fileName}
-        isDirty={isDirty}
         canUndo={historyCounts.undo > 0}
         canRedo={historyCounts.redo > 0}
         isPlaying={isPlaying}
@@ -1190,18 +1299,12 @@ export const App: React.FC = () => {
         bpm={Math.round(score.tempo || 120)}
         playbackSpeed={playbackSpeed}
         metronomeEnabled={metronomeEnabled}
-        countInEnabled={countInEnabled}
         loopEnabled={loopEnabled}
-        practiceModeOpen={rightDrawer === 'practice'}
-        layoutMode={layoutMode}
-        staveMode={staveMode}
         zoom={zoom}
         fontScale={fontScale}
-        darkPaper={darkPaper}
-        showFretboard={showFretboard}
-        showMixer={showMixer}
-        showHarmony={rightDrawer === 'harmony'}
-        showInspector={rightDrawer === 'inspector'}
+        showLeftPalette={showLeftPalette && !practice.focusView}
+        showRightDrawer={rightDrawer !== 'none'}
+        showBottomDock={activeBottomDockVisible}
         onNewScore={handleNewScore}
         onOpenScore={() => void handleOpenScore()}
         onSaveScore={() => void handleSaveScore()}
@@ -1227,13 +1330,7 @@ export const App: React.FC = () => {
           setPractice((p) => ({ ...p, currentSpeedPct: Math.round(spd * 100) }));
         }}
         onToggleMetronome={handleToggleMetronome}
-        onToggleCountIn={handleToggleCountIn}
         onToggleLoop={handleToggleLoop}
-        onTogglePracticeMode={() =>
-          setRightDrawer((d) => (d === 'practice' ? 'none' : 'practice'))
-        }
-        onChangeLayoutMode={setLayoutMode}
-        onToggleStaveMode={() => setStaveMode((m) => (m === 'both' ? 'tabOnly' : 'both'))}
         onChangeZoom={(d) => {
           setZoom((prev) =>
             d === 'reset'
@@ -1251,22 +1348,25 @@ export const App: React.FC = () => {
             return next;
           });
         }}
-        onToggleDarkPaper={() => setDarkPaper((d) => !d)}
-        onToggleFretboard={() => setShowFretboard((v) => !v)}
-        onToggleMixer={() => setShowMixer((v) => !v)}
-        onToggleHarmony={() =>
-          setRightDrawer((d) => (d === 'harmony' ? 'none' : 'harmony'))
+        onToggleLeftPalette={() => {
+          if (practice.focusView) {
+            handleChangePracticeConfig({ focusView: false });
+            setShowLeftPalette(true);
+          } else {
+            setShowLeftPalette((v) => !v);
+          }
+        }}
+        onToggleRightDrawer={() =>
+          setRightDrawer((d) => (d === 'none' ? 'harmony' : 'none'))
         }
-        onToggleInspector={() =>
-          setRightDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'))
-        }
+        onToggleBottomDock={() => setShowBottomDock((v) => !v)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {/* Main 3-Column Workstation Body */}
       <div className="workspace-body">
-        {/* Left: Guitar Pro Edition Palette (auto-hidden in Practice Focus View) */}
-        {!practice.focusView && (
+        {/* Left: Decluttered Collapsible Guitar Pro Palette */}
+        {showLeftPalette && !practice.focusView && (
           <EditionPalette
             active={activeInspector}
             onSetDuration={(d) => {
@@ -1325,11 +1425,105 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Center: Score Canvas + Bottom Dock */}
+        {/* Center: Clean Ribbon + Score Canvas + Bottom Dock */}
         <main className="center-column">
+          {/* Focused Context Ribbon: On-Sheet Chords/Scales + HD SoundFont Switcher */}
+          <div className="score-ribbon">
+            <div className="ribbon-group">
+              <button
+                className={`ribbon-chip ${theoryOverlay.showChords ? 'active' : ''}`}
+                title="直接在乐谱对应小节上方标注识别出的和弦"
+                onClick={() =>
+                  setTheoryOverlay((o) => ({ ...o, showChords: !o.showChords }))
+                }
+              >
+                {theoryOverlay.showChords ? '✓ ' : ''}谱面和弦
+              </button>
+              {theoryOverlay.showChords && (
+                <button
+                  className={`ribbon-chip ${theoryOverlay.showRoman ? 'active' : ''}`}
+                  title="在谱面和弦名旁显示罗马级数，例如 Em (i)"
+                  onClick={() =>
+                    setTheoryOverlay((o) => ({ ...o, showRoman: !o.showRoman }))
+                  }
+                >
+                  {theoryOverlay.showRoman ? '✓ ' : ''}级数
+                </button>
+              )}
+              <button
+                className={`ribbon-chip ${theoryOverlay.showScales ? 'scale-active' : ''}`}
+                title="直接在乐谱对应位置标注主调与旋律音阶"
+                onClick={() =>
+                  setTheoryOverlay((o) => ({ ...o, showScales: !o.showScales }))
+                }
+              >
+                {theoryOverlay.showScales ? '✓ ' : ''}谱面音阶
+              </button>
+
+              {harmonyAnalysis.totalAnalyzedNotes > 0 && (
+                <button
+                  className="ribbon-chip"
+                  style={{ borderStyle: 'dashed', color: 'var(--text-primary)' }}
+                  title="点击打开右侧完整和声与音阶分析报告"
+                  onClick={() => setRightDrawer('harmony')}
+                >
+                  <Sparkles size={12} color="#e5a00d" />
+                  <span>
+                    {harmonyAnalysis.key.labelZh}
+                    {harmonyAnalysis.melodyScales[0]
+                      ? ` · ${harmonyAnalysis.melodyScales[0].labelZh}`
+                      : ''}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="ribbon-group">
+              <Music size={12} color="#9ca3af" />
+              <select
+                value={soundFontPreset}
+                onChange={(e) =>
+                  void handleSwitchSoundFont(
+                    e.target.value as 'generaluser' | 'sonivox' | 'custom'
+                  )
+                }
+                style={{ height: 24, padding: '0 6px', fontSize: 'var(--fs-xs)' }}
+                title="切换播放音色库（默认 GeneralUser GS 32MB 高保真采样）"
+              >
+                <option value="generaluser">音源：GeneralUser GS 高保真 (32MB)</option>
+                <option value="sonivox">音源：Sonivox 内置轻量 (1.3MB)</option>
+                {soundFontPreset === 'custom' && (
+                  <option value="custom">自定义：{soundFontLabel}</option>
+                )}
+              </select>
+              <button
+                className="ribbon-chip"
+                title="导入你电脑里的任意 .sf2 / .sf3 高清吉他音色库"
+                onClick={() => void handleSwitchSoundFont('custom')}
+              >
+                <Upload size={11} />
+                <span>导入音色</span>
+              </button>
+              <button
+                className={`ribbon-chip ${staveMode === 'tabOnly' ? 'active' : ''}`}
+                title="切换五线+六线 / 仅六线谱"
+                onClick={() => setStaveMode((m) => (m === 'both' ? 'tabOnly' : 'both'))}
+              >
+                {staveMode === 'both' ? '五+六线' : '仅六线'}
+              </button>
+              <button
+                className={`ribbon-chip ${darkPaper ? 'active' : ''}`}
+                title="切换护眼暗色乐谱 / 经典纸面"
+                onClick={() => setDarkPaper((d) => !d)}
+              >
+                {darkPaper ? <Sun size={12} /> : <Moon size={12} />}
+              </button>
+            </div>
+          </div>
+
           <ScoreViewport
-            score={score}
-            scoreVersion={scoreVersion}
+            score={displayScore}
+            scoreVersion={renderRevision}
             visibleTrackIndexes={visibleTrackIndexes}
             cursor={cursor}
             pendingDigit={pendingDigit}
@@ -1337,6 +1531,7 @@ export const App: React.FC = () => {
             staveMode={staveMode}
             zoom={zoom}
             darkPaper={darkPaper}
+            initialSoundFontUrl="./soundfonts/GeneralUser-GS.sf2"
             loopBars={
               practice.enabled || (loopEnabled && rightDrawer === 'practice')
                 ? { start: practice.startBar, end: practice.endBar }
@@ -1345,7 +1540,13 @@ export const App: React.FC = () => {
             onApiReady={(handle) => {
               viewportRef.current = handle;
             }}
-            onSoundFontReady={() => setSoundFontReady(true)}
+            onSoundFontReady={(fallbackLabel) => {
+              setSoundFontReady(true);
+              if (fallbackLabel) {
+                setSoundFontPreset('sonivox');
+                setSoundFontLabel(fallbackLabel);
+              }
+            }}
             onPlayerStateChanged={setIsPlaying}
             onPlayerPositionChanged={setTimeInfo}
             onPlayedBeatChanged={setPlayedBeat}
@@ -1594,7 +1795,7 @@ export const App: React.FC = () => {
         <div className="status-group">
           <span>{fileName}{isDirty ? ' · 未保存' : ''}</span>
           <span style={{ color: soundFontReady ? '#22c55e' : '#f5b427' }}>
-            ● {soundFontReady ? 'SoundFont 音源就绪' : '正在加载 SoundFont...'}
+            ● {soundFontReady ? `音源就绪 (${soundFontLabel})` : '正在加载高保真音源...'}
           </span>
         </div>
       </footer>

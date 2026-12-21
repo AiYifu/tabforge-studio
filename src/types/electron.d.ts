@@ -21,6 +21,7 @@ export interface SaveFileResult {
 export interface TabForgeDesktopAPI {
   openScore: () => Promise<OpenedFileResult | null>;
   openAudio: () => Promise<OpenedFileResult | null>;
+  openSoundFont?: () => Promise<OpenedFileResult | null>;
   readPath: (filePath: string) => Promise<OpenedFileResult>;
   saveBytes: (payload: SaveBytesRequest) => Promise<SaveFileResult>;
   exportPdf: (defaultName: string) => Promise<SaveFileResult>;

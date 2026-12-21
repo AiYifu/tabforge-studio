@@ -271,6 +271,26 @@ function registerIpcHandlers(): void {
     };
   });
 
+  ipcMain.handle('dialog:openSoundFont', async () => {
+    if (!mainWindow) return null;
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '导入自定义高质量吉他音源 (SoundFont .sf2 / .sf3)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'SoundFont 音色库', extensions: ['sf2', 'sf3'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const buf = await fs.readFile(filePath);
+    return {
+      filePath,
+      fileName: path.basename(filePath),
+      data: new Uint8Array(buf),
+    };
+  });
+
   ipcMain.handle('file:readPath', async (_event, filePath: string) => {
     const buf = await fs.readFile(filePath);
     return {

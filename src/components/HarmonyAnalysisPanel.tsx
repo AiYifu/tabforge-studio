@@ -25,42 +25,18 @@ export interface HarmonyAnalysisPanelProps {
   onClearScaleOverlay: () => void;
 }
 
-function functionBadgeStyle(fn: ChordSegment['harmonicFunction']): {
-  bg: string;
-  border: string;
-  text: string;
-} {
+function functionDotColor(fn: ChordSegment['harmonicFunction']): string {
   switch (fn) {
     case 'Tonic':
-      return {
-        bg: 'rgba(229, 160, 13, 0.14)',
-        border: 'rgba(229, 160, 13, 0.45)',
-        text: '#f5b427',
-      };
+      return '#e5a00d';
     case 'Subdominant':
-      return {
-        bg: 'rgba(59, 130, 246, 0.14)',
-        border: 'rgba(59, 130, 246, 0.42)',
-        text: '#60a5fa',
-      };
+      return '#60a5fa';
     case 'Dominant':
-      return {
-        bg: 'rgba(239, 68, 68, 0.14)',
-        border: 'rgba(239, 68, 68, 0.42)',
-        text: '#f87171',
-      };
+      return '#f87171';
     case 'Borrowed':
-      return {
-        bg: 'rgba(168, 85, 247, 0.14)',
-        border: 'rgba(168, 85, 247, 0.42)',
-        text: '#c084fc',
-      };
+      return '#c084fc';
     default:
-      return {
-        bg: '#1a1e26',
-        border: '#2e3442',
-        text: '#6e7687',
-      };
+      return '#64748b';
   }
 }
 
@@ -196,7 +172,7 @@ export const HarmonyAnalysisPanel: React.FC<HarmonyAnalysisPanelProps> = ({
           }}
         >
           {chords.map((seg, i) => {
-            const st = functionBadgeStyle(seg.harmonicFunction);
+            const dot = functionDotColor(seg.harmonicFunction);
             const isCur = seg.barIndex === currentBarIndex;
             return (
               <button
@@ -206,19 +182,22 @@ export const HarmonyAnalysisPanel: React.FC<HarmonyAnalysisPanelProps> = ({
                 style={{
                   flexDirection: 'column',
                   alignItems: 'flex-start',
-                  padding: '5px 6px',
+                  padding: '5px 7px',
                   gap: 1,
-                  background: st.bg,
-                  border: isCur ? '1.5px solid #f5b427' : `1px solid ${st.border}`,
+                  background: isCur ? 'rgba(229, 160, 13, 0.12)' : '#171a22',
+                  border: isCur ? '1px solid #e5a00d' : '1px solid #2b303d',
                   borderRadius: 4,
                   textAlign: 'left',
-                  minHeight: 46,
+                  minHeight: 44,
                 }}
               >
-                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                  B{seg.barIndex + 1}
-                  {seg.isHalfBar ? (seg.halfIndex === 0 ? 'a' : 'b') : ''}
-                </span>
+                <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                    B{seg.barIndex + 1}
+                    {seg.isHalfBar ? (seg.halfIndex === 0 ? 'a' : 'b') : ''}
+                  </span>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: dot }} />
+                </div>
                 <span
                   style={{
                     fontSize: 'var(--fs-md)',
@@ -234,7 +213,7 @@ export const HarmonyAnalysisPanel: React.FC<HarmonyAnalysisPanelProps> = ({
                   style={{
                     fontSize: 'var(--fs-xs)',
                     fontWeight: 600,
-                    color: st.text,
+                    color: 'var(--text-secondary)',
                     fontFamily: 'var(--font-mono)',
                   }}
                 >

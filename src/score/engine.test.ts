@@ -25,7 +25,10 @@ import {
   togglePalmMute,
 } from './scoreEngine';
 import { CHORD_PRESETS, INSTRUMENT_PRESETS, midiToFrequency } from '../music/guitarTheory';
-import { analyzeScoreHarmonyAndScales } from '../music/harmonyAnalyzer';
+import {
+  analyzeScoreHarmonyAndScales,
+  applyTheoryAnnotationsToScore,
+} from '../music/harmonyAnalyzer';
 import { estimatePitchYin } from '../audio/yinPitch';
 import { optimizeGuitarFingering, transcribeAudioSamples } from '../audio/audioToTab';
 
@@ -254,6 +257,23 @@ describe('Music Theory Harmony & Melody Scale Analyzer', () => {
     expect(analysis.melodyScales.length).toBeGreaterThan(0);
     expect(analysis.melodyScales[0].rootPc).toBe(4); // E
     expect(analysis.melodyScales[0].coveragePct).toBeGreaterThanOrEqual(95);
+
+    // Verify native on-sheet chord & scale annotations directly on score beats
+    const annotated = applyTheoryAnnotationsToScore(
+      demo,
+      analysis,
+      { showChords: true, showRoman: true, showScales: true },
+      (s) => loadScoreFromBytes(exportScoreToGp(s), 'clone.gp'),
+      (s) => {
+        s.finish(new alphaTab.Settings());
+        return s;
+      }
+    );
+    const bar0Beat0 = annotated.tracks[0].staves[0].bars[0].voices[0].beats[0];
+    const bar1Beat0 = annotated.tracks[0].staves[0].bars[1].voices[0].beats[0];
+    expect(bar0Beat0.chord?.name).toBe('Em (i)');
+    expect(bar1Beat0.chord?.name).toBe('C (VI)');
+    expect(bar0Beat0.text).toContain('E 自然小调');
   });
 
   it('identifies C Major I-V-vi-IV progression and Major Pentatonic melody', () => {
